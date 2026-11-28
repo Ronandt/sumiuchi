@@ -464,35 +464,46 @@ interface AltReadingRule {
 const ALT_READING_RULES: readonly AltReadingRule[] = [
   { surface: '良', readings: ['よ', 'い'], nextChars: 'い' },
   { surface: '私', readings: ['わたし', 'わたくし'] },
+  { surface: '私達', readings: ['わたしたち', 'わたくしたち'] },
   { surface: '日本', readings: ['にほん', 'にっぽん'] },
+  { surface: '日本人', readings: ['にほんじん', 'にっぽんじん'] },
   { surface: '明日', readings: ['あした', 'あす'] },
   { surface: '昨日', readings: ['きのう', 'さくじつ'] },
   { surface: '行', readings: ['い', 'ゆ'], nextChars: 'くけこかきっ' },
   { surface: '言', readings: ['い', 'ゆ'], nextChars: 'う' },
+  { surface: '何故', readings: ['なぜ', 'なにゆえ'] },
+  { surface: '何', readings: ['なに', 'なん'], nextChars: 'かも' },
+  { surface: '本当', readings: ['ほんとう', 'ほんと'] },
+  { surface: '身体', readings: ['からだ', 'しんたい'] },
+  { surface: '頬', readings: ['ほお', 'ほほ'] },
+  { surface: '寂', readings: ['さび', 'さみ'], nextChars: 'し' },
+  { surface: '十分', readings: ['じゅっぷん', 'じっぷん'] },
+  { surface: '重複', readings: ['ちょうふく', 'じゅうふく'] },
+  { surface: '依存', readings: ['いぞん', 'いそん'] },
+  { surface: '代替', readings: ['だいたい', 'だいがえ'] },
+  { surface: '白髪', readings: ['しらが', 'はくはつ'] },
 ];
 
-function tryAlternateReading(
-  state: EngineState,
-  normalizedKey: string,
-): { normalizedKana: string; result: AdvanceResult } | null {
-  JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
-  const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(state.normalizedKana);
-  const segments = alignTextToKana(
-    state.sentence.text,
-    state.normalizedKana,
-    includePunctuation,
-  );
+function getAlternateKanaCandidates(
+  sentenceText: string,
+  normalizedKana: string,
+  kanaIndex: number,
+  includePunctuation: boolean,
+  segments = alignTextToKana(sentenceText, normalizedKana, includePunctuation),
+): Array<{ swappedKana: string; currentRemaining: string; altRemaining: string }> {
   const segIndex = segments.findIndex(
-    (s) => s.kanaStart <= state.kanaIndex && state.kanaIndex < s.kanaEnd,
+    (s) => s.kanaStart <= kanaIndex && kanaIndex < s.kanaEnd,
   );
-  if (segIndex === -1) return null;
+  if (segIndex === -1) return [];
 
   const seg = segments[segIndex];
-  if (seg.kind !== 'kanji') return null;
+  if (seg.kind !== 'kanji') return [];
 
-  const currentReading = state.normalizedKana.slice(seg.kanaStart, seg.kanaEnd);
+  const currentReading = normalizedKana.slice(seg.kanaStart, seg.kanaEnd);
   const nextSurfaceChar = segments[segIndex + 1]?.text[0] ?? '';
-  const typedPrefix = state.normalizedKana.slice(seg.kanaStart, state.kanaIndex);
+  const typedPrefix = normalizedKana.slice(seg.kanaStart, kanaIndex);
+  const currentRemaining = currentReading.slice(typedPrefix.length);
+  const out: Array<{ swappedKana: string; currentRemaining: string; altRemaining: string }> = [];
 
   for (const rule of ALT_READING_RULES) {
     if (rule.surface !== seg.text) continue;
@@ -501,14 +512,78 @@ function tryAlternateReading(
 
     for (const alt of rule.readings) {
       if (alt === currentReading || !alt.startsWith(typedPrefix)) continue;
-      const swappedKana =
-        state.normalizedKana.slice(0, seg.kanaStart) +
-        alt +
-        state.normalizedKana.slice(seg.kanaEnd);
-      const attempt = tryAdvance(swappedKana, state.kanaIndex, state.pendingRomaji, normalizedKey);
-      if (attempt.accepted) {
-        return { normalizedKana: swappedKana, result: attempt };
-      }
+      out.push({
+        swappedKana:
+          normalizedKana.slice(0, seg.kanaStart) +
+          alt +
+          normalizedKana.slice(seg.kanaEnd),
+        currentRemaining,
+        altRemaining: alt.slice(typedPrefix.length),
+      });
+    }
+  }
+
+  return out;
+}
+
+function tryAdvanceWithPending(
+  kana: string,
+  kanaIndex: number,
+  pendingRomaji: string,
+  normalizedKey: string,
+): AdvanceResult {
+  const direct = tryAdvance(kana, kanaIndex, pendingRomaji, normalizedKey);
+  if (direct.accepted || pendingRomaji.length === 0) {
+    return direct;
+  }
+
+  let idx = kanaIndex;
+  let pending = '';
+  let committed = '';
+  for (let i = 0; i < pendingRomaji.length; i++) {
+    const step = tryAdvance(kana, idx, pending, pendingRomaji[i]);
+    if (!step.accepted) {
+      return direct;
+    }
+    idx = step.kanaIndex;
+    pending = step.pendingRomaji;
+    committed += step.committedRomaji;
+  }
+
+  const finalStep = tryAdvance(kana, idx, pending, normalizedKey);
+  if (!finalStep.accepted) {
+    return direct;
+  }
+  return {
+    accepted: true,
+    kanaIndex: finalStep.kanaIndex,
+    pendingRomaji: finalStep.pendingRomaji,
+    committedRomaji: committed + finalStep.committedRomaji,
+  };
+}
+
+function tryAlternateReading(
+  state: EngineState,
+  normalizedKey: string,
+): { normalizedKana: string; result: AdvanceResult } | null {
+  JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
+  const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(state.normalizedKana);
+  const candidates = getAlternateKanaCandidates(
+    state.sentence.text,
+    state.normalizedKana,
+    state.kanaIndex,
+    includePunctuation,
+  );
+
+  for (const cand of candidates) {
+    const attempt = tryAdvanceWithPending(
+      cand.swappedKana,
+      state.kanaIndex,
+      state.pendingRomaji,
+      normalizedKey,
+    );
+    if (attempt.accepted) {
+      return { normalizedKana: cand.swappedKana, result: attempt };
     }
   }
 
@@ -628,8 +703,8 @@ export function processImeInput(
     return { state, acceptedChars: 0, mistypedChars: 0, completedSentence: false };
   }
 
-  const segments = alignTextToKana(state.sentence.text, state.sentence.kana, includePunctuation);
-  const { normalizedKana } = state;
+  let normalizedKana = state.normalizedKana;
+  let segments = alignTextToKana(state.sentence.text, normalizedKana, includePunctuation);
 
   let kanaIndex = state.kanaIndex;
   let correctKeystrokes = state.correctKeystrokes;
@@ -679,6 +754,26 @@ export function processImeInput(
       offset += activeSeg.text.length;
       acceptedChars += activeSeg.text.length;
       continue;
+    }
+
+    const altCandidates = getAlternateKanaCandidates(
+      state.sentence.text,
+      normalizedKana,
+      kanaIndex,
+      includePunctuation,
+      segments,
+    );
+    if (altCandidates.length > 0) {
+      const restNorm = normalizeKana(committedText.slice(offset), includePunctuation);
+      const altMatch = altCandidates.find(
+        (c) =>
+          !restNorm.startsWith(c.currentRemaining) &&
+          restNorm.startsWith(c.altRemaining),
+      );
+      if (altMatch) {
+        normalizedKana = altMatch.swappedKana;
+        segments = alignTextToKana(state.sentence.text, normalizedKana, includePunctuation);
+      }
     }
 
     //greedy kana match
@@ -733,6 +828,7 @@ export function processImeInput(
 
   const nextState: EngineState = {
     ...state,
+    normalizedKana,
     kanaIndex,
     pendingRomaji: '',
     completedRomaji,

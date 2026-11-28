@@ -673,4 +673,64 @@ describe('alternate readings', () => {
     expect(meAlt.allAccepted).toBe(true);
     expect(meAlt.state.isComplete).toBe(true);
   });
+
+  it('accepts expanded interchangeable dual readings and rejects wrong contexts', () => {
+    const cases: Array<[string, string, string]> = [
+      ['わたしたちはにほんじんだ', '私達は日本人だ', 'watakushitachihanipponnjinnda'],
+      ['なぜかからだをいたわる', '何故か身体を労わる', 'naniyuekashintaiwoitawaru'],
+      ['ほおがさびしい', '頬が寂しい', 'hohogasamishii'],
+      ['ほんとうになにかある', '本当に何かある', 'hontoninannkaaru'],
+      ['なにもない', '何もない', 'nannmonai'],
+      ['じゅっぷんでちょうふくする', '十分で重複する', 'jippunndejyuufukusuru'],
+      ['いぞんのだいたいとしらが', '依存の代替と白髪', 'isonnnodaigaetohakuhatsu'],
+    ];
+
+    for (const [kana, text, romaji] of cases) {
+      const { state, allAccepted, completedAtEnd } = typeString(
+        createEngineState(makeSentence(kana, text), false),
+        romaji,
+      );
+      expect(allAccepted, romaji).toBe(true);
+      expect(completedAtEnd, romaji).toBe(true);
+      expect(state.isComplete, romaji).toBe(true);
+    }
+
+    const naniWo = makeSentence('なにをとう', '何を問う');
+    expect(typeString(createEngineState(naniWo, false), 'nannwo').allAccepted).toBe(false);
+
+    const juubun = makeSentence('じゅうぶんだ', '十分だ');
+    expect(typeString(createEngineState(juubun, false), 'juppunn').allAccepted).toBe(false);
+  });
+
+  it('accepts alternate kana commits in processImeInput (whole-word and flick)', () => {
+    const sent = makeSentence('よいひにわたしはあしたへいく', '良い日に私は明日へ行く');
+    const whole = processImeInput(
+      createEngineState(sent, false),
+      'いいひにわたくしはあすへゆく',
+      false,
+    );
+    expect(whole.mistypedChars).toBe(0);
+    expect(whole.completedSentence).toBe(true);
+    expect(whole.state.isComplete).toBe(true);
+
+    let flickState = createEngineState(makeSentence('あした', '明日'), false);
+    const first = processImeInput(flickState, 'あ', false);
+    expect(first.acceptedChars).toBe(1);
+    expect(first.mistypedChars).toBe(0);
+    flickState = first.state;
+
+    const second = processImeInput(flickState, 'す', false);
+    expect(second.acceptedChars).toBe(1);
+    expect(second.mistypedChars).toBe(0);
+    expect(second.completedSentence).toBe(true);
+
+    const hontou = makeSentence('ほんとうに', '本当に');
+    const hontouExact = processImeInput(createEngineState(hontou, false), 'ほんとうに', false);
+    expect(hontouExact.mistypedChars).toBe(0);
+    expect(hontouExact.completedSentence).toBe(true);
+
+    const hontoAlt = processImeInput(createEngineState(hontou, false), 'ほんとに', false);
+    expect(hontoAlt.mistypedChars).toBe(0);
+    expect(hontoAlt.completedSentence).toBe(true);
+  });
 });
