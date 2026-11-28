@@ -4,6 +4,7 @@
 import argparse
 import atexit
 import datetime
+import hashlib
 import json
 import os
 import random
@@ -173,7 +174,27 @@ WORD_READING_OVERRIDES = {
     "訳し": "やくし",
     "日本": "にほん",
     "大日本帝国": "だいにっぽんていこく",
+    #sudachi core reads 私 as わたくし everywhere, even casual narration
+    "私": "わたし",
+    "私達": "わたしたち",
 }
+
+#per-sentence reading fixes from a manual proofread, keyed by sha1(text)[:16] so no book text sits in the repo.
+#value is a list of [wrong, right] kana pairs, or null to drop the sentence entirely
+READING_FIXES_PATH = Path(__file__).resolve().parent / "reading-fixes.json"
+READING_FIXES = json.loads(READING_FIXES_PATH.read_text(encoding="utf-8")) if READING_FIXES_PATH.exists() else {}
+
+
+def apply_reading_fixes(plain: str, kana: str) -> str | None:
+    key = hashlib.sha1(plain.encode("utf-8")).hexdigest()[:16]
+    if key not in READING_FIXES:
+        return kana
+    pairs = READING_FIXES[key]
+    if pairs is None:
+        return None
+    for wrong, right in pairs:
+        kana = kana.replace(wrong, right)
+    return kana
 
 #character names whose reading differs from the dictionary word, applied only to books whose source label starts with the author
 AUTHOR_READING_OVERRIDES = {
@@ -630,6 +651,16 @@ def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
             #他の / 他に meaning "other" reads ほか; その他 keeps そのた
             kana_out.append("ほか")
         elif (
+            surf == "何"
+            and m.reading_form() == "ナン"
+            and plain[m_end : m_end + 1] in ("を", "が", "も", "か")
+        ):
+            #何を / 何が / 何も / 何か read なに; sudachi likes なん
+            kana_out.append("なに")
+        elif surf.startswith("言") and m.reading_form().startswith("ユ"):
+            #言う as ゆう is how it sounds, but the standard kana (and what people type) is いう
+            kana_out.append("い" + katakana_to_hiragana(m.reading_form()[1:]))
+        elif (
             surf == "中"
             and m.reading_form() == "チュウ"
             and m_idx > 0
@@ -676,7 +707,9 @@ def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
         cursor = m_end
         m_idx += 1
 
-    kana = "".join(kana_out)
+    kana = apply_reading_fixes(plain, "".join(kana_out))
+    if kana is None:
+        return None
 
     if not VALID_KANA_RE.match(kana):
         return None
