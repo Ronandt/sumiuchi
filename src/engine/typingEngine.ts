@@ -455,6 +455,66 @@ export function createEngineState(
   };
 }
 
+interface AltReadingRule {
+  surface: string;
+  readings: readonly string[];
+  nextChars?: string;
+}
+
+const ALT_READING_RULES: readonly AltReadingRule[] = [
+  { surface: '良', readings: ['よ', 'い'], nextChars: 'い' },
+  { surface: '私', readings: ['わたし', 'わたくし'] },
+  { surface: '日本', readings: ['にほん', 'にっぽん'] },
+  { surface: '明日', readings: ['あした', 'あす'] },
+  { surface: '昨日', readings: ['きのう', 'さくじつ'] },
+  { surface: '行', readings: ['い', 'ゆ'], nextChars: 'くけこかきっ' },
+  { surface: '言', readings: ['い', 'ゆ'], nextChars: 'う' },
+];
+
+function tryAlternateReading(
+  state: EngineState,
+  normalizedKey: string,
+): { normalizedKana: string; result: AdvanceResult } | null {
+  JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
+  const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(state.normalizedKana);
+  const segments = alignTextToKana(
+    state.sentence.text,
+    state.normalizedKana,
+    includePunctuation,
+  );
+  const segIndex = segments.findIndex(
+    (s) => s.kanaStart <= state.kanaIndex && state.kanaIndex < s.kanaEnd,
+  );
+  if (segIndex === -1) return null;
+
+  const seg = segments[segIndex];
+  if (seg.kind !== 'kanji') return null;
+
+  const currentReading = state.normalizedKana.slice(seg.kanaStart, seg.kanaEnd);
+  const nextSurfaceChar = segments[segIndex + 1]?.text[0] ?? '';
+  const typedPrefix = state.normalizedKana.slice(seg.kanaStart, state.kanaIndex);
+
+  for (const rule of ALT_READING_RULES) {
+    if (rule.surface !== seg.text) continue;
+    if (!rule.readings.includes(currentReading)) continue;
+    if (rule.nextChars && (!nextSurfaceChar || !rule.nextChars.includes(nextSurfaceChar))) continue;
+
+    for (const alt of rule.readings) {
+      if (alt === currentReading || !alt.startsWith(typedPrefix)) continue;
+      const swappedKana =
+        state.normalizedKana.slice(0, seg.kanaStart) +
+        alt +
+        state.normalizedKana.slice(seg.kanaEnd);
+      const attempt = tryAdvance(swappedKana, state.kanaIndex, state.pendingRomaji, normalizedKey);
+      if (attempt.accepted) {
+        return { normalizedKana: swappedKana, result: attempt };
+      }
+    }
+  }
+
+  return null;
+}
+
 export function processKeystroke(
   state: EngineState,
   key: string,
@@ -464,24 +524,34 @@ export function processKeystroke(
   }
 
   const normalizedKey = key.toLowerCase();
-  const result = tryAdvance(
-    state.normalizedKana,
+  let activeKana = state.normalizedKana;
+  let result = tryAdvance(
+    activeKana,
     state.kanaIndex,
     state.pendingRomaji,
     normalizedKey,
   );
 
+  if (!result.accepted) {
+    const altMatch = tryAlternateReading(state, normalizedKey);
+    if (altMatch) {
+      activeKana = altMatch.normalizedKana;
+      result = altMatch.result;
+    }
+  }
+
   if (result.accepted) {
     const newStreak = state.streak + 1;
     const newMaxStreak = Math.max(state.maxStreak, newStreak);
-    const isComplete = result.kanaIndex >= state.normalizedKana.length;
+    const isComplete = result.kanaIndex >= activeKana.length;
     const newCompletedRomaji = state.completedRomaji + result.committedRomaji;
     const remainingRomajiHint = isComplete
       ? ''
-      : computeRemainingRomajiHint(state.normalizedKana, result.kanaIndex, result.pendingRomaji);
+      : computeRemainingRomajiHint(activeKana, result.kanaIndex, result.pendingRomaji);
 
     const nextState: EngineState = {
       ...state,
+      normalizedKana: activeKana,
       kanaIndex: result.kanaIndex,
       pendingRomaji: result.pendingRomaji,
       completedRomaji: newCompletedRomaji,

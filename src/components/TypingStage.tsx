@@ -191,13 +191,13 @@ export function TypingStage({
     () =>
       alignTextToKana(
         engineState.sentence.text,
-        engineState.sentence.kana,
+        engineState.normalizedKana,
         settings.includePunctuation
       ),
     [
       engineState.sentence.id,
       engineState.sentence.text,
-      engineState.sentence.kana,
+      engineState.normalizedKana,
       settings.includePunctuation,
     ]
   );

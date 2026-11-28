@@ -645,3 +645,32 @@ describe('processImeInput (Smart Japanese IME mode)', () => {
     expect(res.state.isComplete).toBe(true);
   });
 });
+
+describe('alternate readings', () => {
+  it('accepts both yoi and ii for 良い, but keeps 良く as yoku', () => {
+    const sent = makeSentence('よいひだ', '良い日だ');
+    const a = typeString(createEngineState(sent, false), 'yoihida');
+    expect(a.allAccepted).toBe(true);
+    expect(a.state.isComplete).toBe(true);
+
+    const b = typeString(createEngineState(sent, false), 'iihida');
+    expect(b.allAccepted).toBe(true);
+    expect(b.state.isComplete).toBe(true);
+
+    const yoku = makeSentence('よくない', '良くない');
+    const bad = processKeystroke(createEngineState(yoku, false), 'i');
+    expect(bad.accepted).toBe(false);
+  });
+
+  it('accepts nihon/nippon, watashi/watakushi, ashita/asu, and iku/yuku mid-word', () => {
+    const jp = makeSentence('にほんへいく', '日本へ行く');
+    const jpAlt = typeString(createEngineState(jp, false), 'nipponnheyuku');
+    expect(jpAlt.allAccepted).toBe(true);
+    expect(jpAlt.state.isComplete).toBe(true);
+
+    const me = makeSentence('わたしはあした', '私は明日');
+    const meAlt = typeString(createEngineState(me, false), 'watakushihaasu');
+    expect(meAlt.allAccepted).toBe(true);
+    expect(meAlt.state.isComplete).toBe(true);
+  });
+});
