@@ -117,7 +117,6 @@ export function TypingStage({
     }
   }, [engineState.sentence.id, hasStarted]);
 
-  //mobile keyboards won't pop up without a real input, so we fake one
   const isTouch = useCoarsePointer();
   const touchBridge = isTouch && !isImeMode;
   const touchInputRef = useRef<HTMLInputElement | null>(null);
@@ -125,11 +124,22 @@ export function TypingStage({
   const touchComposingRef = useRef(false);
   const [touchFocused, setTouchFocused] = useState(false);
 
+  const TOUCH_SENTINEL = '\u200B';
+
+  const resetTouchField = (el: HTMLInputElement) => {
+    el.value = TOUCH_SENTINEL;
+    try {
+      el.setSelectionRange(1, 1);
+    } catch {
+    }
+    touchSeenRef.current = '';
+  };
+
   const focusTouchInput = () => {
     const el = touchInputRef.current;
     if (!el) return;
+    if (!el.value) resetTouchField(el);
     el.focus({ preventScroll: true });
-    //keep sentence above soft keyboard once it slides up (is-touch-typing adds bottom room)
     window.setTimeout(() => {
       const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       el.closest('.typing-stage')?.scrollIntoView({
@@ -139,23 +149,26 @@ export function TypingStage({
     }, 300);
   };
 
-  //diff against what was already typed (soft keyboards insert whole words or multi-char chunks)
   const syncTouchInput = (el: HTMLInputElement) => {
+    const hadSentinel = el.value.startsWith(TOUCH_SENTINEL);
     const prev = touchSeenRef.current;
-    const next = el.value;
-    let common = 0;
-    while (common < prev.length && common < next.length && prev[common] === next[common]) {
-      common++;
-    }
-    for (let i = common; i < prev.length; i++) onRomajiBackspace();
-    for (const ch of next.slice(common)) {
-      if (ch === ' ') onSpacePeek();
-      else if (/^[\x21-\x7E]$/.test(ch)) onRomajiKey(ch.toLowerCase());
+    const next = el.value.replace(/\u200B/g, '');
+    if (!hadSentinel && prev === '' && next === '') {
+      onRomajiBackspace();
+    } else {
+      let common = 0;
+      while (common < prev.length && common < next.length && prev[common] === next[common]) {
+        common++;
+      }
+      for (let i = common; i < prev.length; i++) onRomajiBackspace();
+      for (const ch of next.slice(common)) {
+        if (ch === ' ') onSpacePeek();
+        else if (/^[\x21-\x7E]$/.test(ch)) onRomajiKey(ch.toLowerCase());
+      }
     }
     touchSeenRef.current = next;
-    if (!touchComposingRef.current && next) {
-      el.value = '';
-      touchSeenRef.current = '';
+    if (!touchComposingRef.current) {
+      resetTouchField(el);
     }
   };
 
@@ -433,7 +446,6 @@ export function TypingStage({
     }
   }, [isFlowMode, flowFirstId, engineState, flowPrevSentences, flowUpcomingSentences, settings.furigana, settings.fontFamily, glideResizeTick]);
 
-  //~75ms gliding highlight plusfill whole kanji by reading progress and not raw kana %
   const activeKanjiProgressPct = isKanjiSegment && activeSegment
     ? kanjiFillPercent(
         activeSegmentKana,
@@ -476,7 +488,6 @@ export function TypingStage({
       isFlowMode,
     };
 
-    /*quite troublesome to adjust don't touch thanks */
     const transform = `translate3d(${x}px, ${y}px, 0)`;
     if (shouldSnap) {
       glideEl.style.transition = 'none';
@@ -570,7 +581,10 @@ export function TypingStage({
           autoCapitalize="none"
           spellCheck={false}
           enterKeyHint="done"
-          onFocus={() => setTouchFocused(true)}
+          onFocus={(e) => {
+            if (!e.currentTarget.value) resetTouchField(e.currentTarget);
+            setTouchFocused(true);
+          }}
           onBlur={() => {
             setTouchFocused(false);
             onTouchKeyboardClosed();
