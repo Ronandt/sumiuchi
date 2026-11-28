@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy | 墨打 Sumiuchi</title>
+    <meta name="description" content="Privacy Policy for 墨打 (Sumiuchi), a client-side Japanese typing practice web app." />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='13' fill='%23c8302a'/%3E%3Ctext x='32' y='34' dominant-baseline='central' text-anchor='middle' fill='%23fffaf5' font-family='sans-serif' font-size='40' font-weight='700'%3E%E5%A2%A8%3C/text%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        --bg: #121110;
+        --surface: #1a1917;
+        --text: #eae6df;
+        --muted: #9e988e;
+        --border: #2c2925;
+        --accent: #dc493d;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f6f3ec;
+          --surface: #fbf9f4;
+          --text: #1c1a17;
+          --muted: #666057;
+          --border: #dfd9ce;
+          --accent: #c8302a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans JP', sans-serif;
+        line-height: 1.75;
+        padding: 40px 20px 64px;
+      }
+      main {
+        max-width: 680px;
+        margin: 0 auto;
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 16px;
+        padding-bottom: 18px;
+        margin-bottom: 28px;
+        border-bottom: 1px solid var(--border);
+      }
+      .brand {
+        font-size: 1.15rem;
+        font-weight: 600;
+        color: var(--text);
+        text-decoration: none;
+      }
+      .back {
+        font-size: 0.85rem;
+        color: var(--muted);
+        text-decoration: none;
+      }
+      .back:hover {
+        color: var(--text);
+      }
+      h1 {
+        font-size: 1.6rem;
+        margin: 0 0 6px;
+        font-weight: 600;
+      }
+      .updated {
+        font-size: 0.85rem;
+        color: var(--muted);
+        margin: 0 0 28px;
+      }
+      h2 {
+        font-size: 1.05rem;
+        margin: 28px 0 8px;
+        font-weight: 600;
+      }
+      p,
+      li {
+        color: var(--text);
+        font-size: 0.94rem;
+      }
+      ul {
+        padding-left: 20px;
+      }
+      li {
+        margin-bottom: 6px;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.85em;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+      a {
+        color: var(--text);
+        text-underline-offset: 3px;
+      }
+      a:hover {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a class="brand" href="/">墨打 Sumiuchi</a>
+        <a class="back" href="/">← Back to app</a>
+      </header>
+
+      <h1>Privacy Policy</h1>
+      <p class="updated">Last updated: November 28, 2026</p>
+
+      <p>
+        <strong>墨打 (Sumiuchi)</strong> (<a href="https://sumiuchi.com">https://sumiuchi.com</a>) is a
+        client-side Japanese typing practice web application. We operate no backend server, no analytics
+        trackers, and no advertising networks.
+      </p>
+
+      <h2>1. Local Data Stored in Your Browser</h2>
+      <p>
+        By default, all data stays exclusively on your device in your browser's
+        <code>localStorage</code>:
+      </p>
+      <ul>
+        <li>Display preferences (theme, font, language, furigana, sound, input mode).</li>
+        <li>Typing history, personal bests, and cumulative level statistics.</li>
+        <li>Custom pasted text and locally imported EPUB book progress. Imported <code>.epub</code> files are parsed entirely in your browser and are never uploaded anywhere.</li>
+      </ul>
+
+      <h2>2. Optional Google Drive Sync</h2>
+      <p>
+        You may optionally sign in with Google to back up and sync your cumulative typing profile
+        statistics across devices. When you choose to connect Google Drive, Sumiuchi requests only the
+        following non-sensitive permissions:
+      </p>
+      <ul>
+        <li>
+          <code>openid</code> and <code>profile</code>: Used solely to display your Google account name
+          in the Profile dialog and remember which account you linked.
+        </li>
+        <li>
+          <code>https://www.googleapis.com/auth/drive.appdata</code>: Used solely to read and write a
+          single JSON file (<code>sumiuchi-profile.json</code>) inside Sumiuchi's hidden application
+          data folder in your own Google Drive. Sumiuchi cannot view, list, read, or modify any other
+          files in your Google Drive.
+        </li>
+      </ul>
+      <p>
+        All communication happens directly between your browser and Google's APIs. Access tokens are
+        short-lived and kept only in your browser session (<code>sessionStorage</code>); they are never
+        sent to or stored by any third-party server.
+      </p>
+
+      <h2>3. Google API Services User Data Policy</h2>
+      <p>
+        Sumiuchi's use and transfer to any other app of information received from Google APIs will adhere
+        to the
+        <a
+          href="https://developers.google.com/terms/api-services-user-data-policy"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Google API Services User Data Policy</a>, including the Limited Use requirements. We do not sell,
+        rent, share, or use your Google user data for advertising, profiling, or AI/ML model training.
+      </p>
+
+      <h2>4. Data Retention &amp; Deletion</h2>
+      <ul>
+        <li>
+          <strong>Local data</strong>: You can clear run history inside the Profile dialog or clear
+          site data for <code>sumiuchi.com</code> in your browser settings at any time.
+        </li>
+        <li>
+          <strong>Google Drive data</strong>: Click <em>Sign out</em> in the Profile dialog to revoke
+          the active token locally. You can also remove Sumiuchi's access and delete its hidden
+          <code>appDataFolder</code> data at any time from your
+          <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account permissions</a>
+          or Google Drive → Settings → Manage Apps.
+        </li>
+      </ul>
+
+      <h2>5. Open Source &amp; Contact</h2>
+      <p>
+        Sumiuchi is open-source at
+        <a href="https://github.com/Ronandt/sumiuchi" target="_blank" rel="noopener noreferrer">github.com/Ronandt/sumiuchi</a>.
+        If you have questions about this privacy policy, please open an issue on GitHub.
+      </p>
+    </main>
+  </body>
+</html>

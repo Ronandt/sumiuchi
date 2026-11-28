@@ -1269,6 +1269,10 @@ export default function App() {
           >
             GitHub
           </a>
+          <span className="footer-meta-sep" aria-hidden="true">·</span>
+          <a className="footer-github-link" href="/privacy.html">
+            Privacy
+          </a>
         </span>
       </footer>
 

@@ -37,15 +37,17 @@ self.addEventListener('activate', (event) => {
 });
 
 async function networkFirstPage(request) {
+  const url = new URL(request.url);
+  const isAppEntry = url.pathname === '/' || url.pathname === '/index.html';
   try {
     const response = await fetch(request);
     if (response.ok) {
       const cache = await caches.open(CORE_CACHE);
-      cache.put('./index.html', response.clone());
+      cache.put(isAppEntry ? './index.html' : request, response.clone());
     }
     return response;
   } catch {
-    return (await caches.match('./index.html')) || Response.error();
+    return (await caches.match(isAppEntry ? './index.html' : request)) || Response.error();
   }
 }
 
