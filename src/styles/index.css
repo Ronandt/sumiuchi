@@ -3318,6 +3318,25 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
     padding: 14px 14px 20px;
   }
 
+  .header-top {
+    position: relative;
+  }
+  .popover-wrap {
+    position: static;
+  }
+  .display-popover {
+    left: 0;
+    right: auto;
+    top: calc(100% + 8px);
+    min-width: 0;
+    width: 100%;
+    max-width: 360px;
+  }
+  .popover-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
   .stage-card {
     padding: 18px 0 14px;
   }
