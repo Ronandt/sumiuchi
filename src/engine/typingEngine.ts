@@ -482,6 +482,25 @@ const ALT_READING_RULES: readonly AltReadingRule[] = [
   { surface: '依存', readings: ['いぞん', 'いそん'] },
   { surface: '代替', readings: ['だいたい', 'だいがえ'] },
   { surface: '白髪', readings: ['しらが', 'はくはつ'] },
+  { surface: '埋', readings: ['う', 'うず'], nextChars: 'も' },
+  { surface: '愛想', readings: ['あいそ', 'あいそう'] },
+  { surface: '昨夜', readings: ['さくや', 'ゆうべ'] },
+  { surface: '歪', readings: ['ゆが', 'ひず'], nextChars: 'むみめまん' },
+  { surface: '燻', readings: ['くすぶ', 'いぶ'], nextChars: 'るりらっ' },
+  { surface: '微笑', readings: ['ほほえ', 'ほおえ'], nextChars: 'むみめまん' },
+  { surface: '余', readings: ['あま', 'あんま'], nextChars: 'り' },
+  { surface: '口腔', readings: ['こうくう', 'こうこう'] },
+  { surface: '口腔内', readings: ['こうくうない', 'こうこうない'] },
+  { surface: '発足', readings: ['ほっそく', 'はっそく'] },
+  { surface: '出生', readings: ['しゅっしょう', 'しゅっせい'] },
+  { surface: '執着', readings: ['しゅうちゃく', 'しゅうじゃく'] },
+  { surface: '愛着', readings: ['あいちゃく', 'あいじゃく'] },
+  { surface: '大分', readings: ['だいぶ', 'だいぶん'] },
+  { surface: '二十歳', readings: ['はたち', 'にじゅっさい', 'にじっさい'] },
+  { surface: '七時', readings: ['しちじ', 'ななじ'] },
+  { surface: '悪口', readings: ['わるくち', 'わるぐち', 'あっこう'] },
+  { surface: '温', readings: ['あたた', 'あった'], nextChars: 'か' },
+  { surface: '暖', readings: ['あたた', 'あった'], nextChars: 'か' },
 ];
 
 function getAlternateKanaCandidates(
@@ -491,35 +510,46 @@ function getAlternateKanaCandidates(
   includePunctuation: boolean,
   segments = alignTextToKana(sentenceText, normalizedKana, includePunctuation),
 ): Array<{ swappedKana: string; currentRemaining: string; altRemaining: string }> {
-  const segIndex = segments.findIndex(
+  const segIndices: number[] = [];
+  const activeIdx = segments.findIndex(
     (s) => s.kanaStart <= kanaIndex && kanaIndex < s.kanaEnd,
   );
-  if (segIndex === -1) return [];
+  if (activeIdx !== -1) segIndices.push(activeIdx);
+  const justEndedIdx = segments.findIndex(
+    (s) => s.kind === 'kanji' && s.kanaEnd === kanaIndex && s.kanaEnd > s.kanaStart,
+  );
+  if (justEndedIdx !== -1 && !segIndices.includes(justEndedIdx)) {
+    segIndices.push(justEndedIdx);
+  }
+  if (segIndices.length === 0) return [];
 
-  const seg = segments[segIndex];
-  if (seg.kind !== 'kanji') return [];
-
-  const currentReading = normalizedKana.slice(seg.kanaStart, seg.kanaEnd);
-  const nextSurfaceChar = segments[segIndex + 1]?.text[0] ?? '';
-  const typedPrefix = normalizedKana.slice(seg.kanaStart, kanaIndex);
-  const currentRemaining = currentReading.slice(typedPrefix.length);
   const out: Array<{ swappedKana: string; currentRemaining: string; altRemaining: string }> = [];
 
-  for (const rule of ALT_READING_RULES) {
-    if (rule.surface !== seg.text) continue;
-    if (!rule.readings.includes(currentReading)) continue;
-    if (rule.nextChars && (!nextSurfaceChar || !rule.nextChars.includes(nextSurfaceChar))) continue;
+  for (const segIndex of segIndices) {
+    const seg = segments[segIndex];
+    if (seg.kind !== 'kanji') continue;
 
-    for (const alt of rule.readings) {
-      if (alt === currentReading || !alt.startsWith(typedPrefix)) continue;
-      out.push({
-        swappedKana:
-          normalizedKana.slice(0, seg.kanaStart) +
-          alt +
-          normalizedKana.slice(seg.kanaEnd),
-        currentRemaining,
-        altRemaining: alt.slice(typedPrefix.length),
-      });
+    const currentReading = normalizedKana.slice(seg.kanaStart, seg.kanaEnd);
+    const nextSurfaceChar = segments[segIndex + 1]?.text[0] ?? '';
+    const typedPrefix = normalizedKana.slice(seg.kanaStart, kanaIndex);
+    const currentRemaining = currentReading.slice(typedPrefix.length);
+
+    for (const rule of ALT_READING_RULES) {
+      if (rule.surface !== seg.text) continue;
+      if (!rule.readings.includes(currentReading)) continue;
+      if (rule.nextChars && (!nextSurfaceChar || !rule.nextChars.includes(nextSurfaceChar))) continue;
+
+      for (const alt of rule.readings) {
+        if (alt === currentReading || !alt.startsWith(typedPrefix)) continue;
+        out.push({
+          swappedKana:
+            normalizedKana.slice(0, seg.kanaStart) +
+            alt +
+            normalizedKana.slice(seg.kanaEnd),
+          currentRemaining,
+          altRemaining: alt.slice(typedPrefix.length),
+        });
+      }
     }
   }
 

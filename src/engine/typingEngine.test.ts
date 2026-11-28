@@ -683,6 +683,10 @@ describe('alternate readings', () => {
       ['なにもない', '何もない', 'nannmonai'],
       ['じゅっぷんでちょうふくする', '十分で重複する', 'jippunndejyuufukusuru'],
       ['いぞんのだいたいとしらが', '依存の代替と白髪', 'isonnnodaigaetohakuhatsu'],
+      ['うもれている', '埋もれている', 'uzumoreteiru'],
+      ['こうくうないのあいそがいい', '口腔内の愛想が良い', 'koukounainoaisougaii'],
+      ['さくやはほほえむ', '昨夜は微笑む', 'yuubehahooemu'],
+      ['ほっそくとしゅうちゃく', '発足と執着', 'hassokutoshuujaku'],
     ];
 
     for (const [kana, text, romaji] of cases) {
