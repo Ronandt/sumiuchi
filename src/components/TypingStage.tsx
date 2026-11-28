@@ -1,0 +1,952 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import type {
+  EngineState,
+  SentenceItem,
+  SessionMode,
+  TextSegment,
+  UserSettings,
+} from '../types';
+import { alignTextToKana } from '../engine/textAlignment';
+import { kanjiFillPercent } from '../engine/kanjiProgress';
+import { isFuriganaOn, shouldShowFurigana } from '../engine/furigana';
+import { DIGRAM_KANA_ROMAJI, SINGLE_KANA_ROMAJI } from '../engine/romajiTable';
+import { getUiCopy } from '../utils/i18n';
+import { useCoarsePointer } from '../utils/useCoarsePointer';
+import { WORD_LEVEL_LV_RANGE } from '../data/words';
+import { formatLevelRange } from '../data/sentences';
+
+interface TypingStageProps {
+  engineState: EngineState;
+  nextSentence: SentenceItem | null;
+  //3-line upward-scrolling paragraph
+  isFlowMode?: boolean;
+  flowPrevSentences?: SentenceItem[];
+  flowUpcomingSentences?: SentenceItem[];
+  mode: SessionMode;
+  settings: UserSettings;
+  hasStarted: boolean;
+  showOnboardingHint: boolean;
+  remainingSeconds: number;
+  sentencesCompleted: number;
+  wordsCompleted?: number;
+  liveKpm: number;
+  imeWarning: boolean;
+  isModalOpen: boolean;
+  peekTrigger: number;
+  onDismissImeWarning: () => void;
+  onImeStart: () => void;
+  onImeCommit: (text: string) => void;
+  //touch keyboard bridge (romaji mode on phones/tablets)
+  onRomajiKey: (key: string) => void;
+  onRomajiBackspace: () => void;
+  onSpacePeek: () => void;
+  //bring back chrome focus mode hid (no mouse to move)
+  onTouchKeyboardClosed: () => void;
+  onTriggerPeek: () => void;
+  onRestart: () => void;
+  onSkip: () => void;
+  onFinishEndless: () => void;
+}
+
+export function TypingStage({
+  engineState,
+  nextSentence,
+  isFlowMode = false,
+  flowPrevSentences = [],
+  flowUpcomingSentences = [],
+  mode,
+  settings,
+  hasStarted,
+  showOnboardingHint,
+  remainingSeconds,
+  sentencesCompleted,
+  wordsCompleted = 0,
+  liveKpm,
+  imeWarning,
+  isModalOpen,
+  peekTrigger,
+  onDismissImeWarning,
+  onImeStart,
+  onImeCommit,
+  onRomajiKey,
+  onRomajiBackspace,
+  onSpacePeek,
+  onTouchKeyboardClosed,
+  onTriggerPeek,
+  onRestart,
+  onSkip,
+  onFinishEndless,
+}: TypingStageProps) {
+  const t = getUiCopy(settings.language);
+  const [errorFlash, setErrorFlash] = useState(false);
+  const isImeMode = settings.inputMode === 'ime';
+  const imeInputRef = useRef<HTMLInputElement | null>(null);
+  const imeComposingRef = useRef(false);
+  const [imeComposingText, setImeComposingText] = useState('');
+
+  //keep hidden IME input focused while typing (for focus mode)
+  useEffect(() => {
+    if (!isImeMode) {
+      imeComposingRef.current = false;
+      setImeComposingText('');
+      return;
+    }
+    if (isModalOpen) {
+      imeInputRef.current?.blur();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      imeInputRef.current?.focus({ preventScroll: true });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isImeMode, isModalOpen, engineState.sentence.id, hasStarted]);
+
+  useEffect(() => {
+    imeComposingRef.current = false;
+    setImeComposingText('');
+    if (imeInputRef.current) {
+      imeInputRef.current.value = '';
+    }
+  }, [engineState.sentence.id, hasStarted]);
+
+  //mobile keyboards won't pop up without a real input, so we fake one
+  const isTouch = useCoarsePointer();
+  const touchBridge = isTouch && !isImeMode;
+  const touchInputRef = useRef<HTMLInputElement | null>(null);
+  const touchSeenRef = useRef('');
+  const touchComposingRef = useRef(false);
+  const [touchFocused, setTouchFocused] = useState(false);
+
+  const focusTouchInput = () => {
+    const el = touchInputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    //keep sentence above soft keyboard once it slides up (is-touch-typing adds bottom room)
+    window.setTimeout(() => {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.closest('.typing-stage')?.scrollIntoView({
+        block: 'start',
+        behavior: reduceMotion ? 'auto' : 'smooth',
+      });
+    }, 300);
+  };
+
+  //diff against what was already typed (soft keyboards insert whole words or multi-char chunks)
+  const syncTouchInput = (el: HTMLInputElement) => {
+    const prev = touchSeenRef.current;
+    const next = el.value;
+    let common = 0;
+    while (common < prev.length && common < next.length && prev[common] === next[common]) {
+      common++;
+    }
+    for (let i = common; i < prev.length; i++) onRomajiBackspace();
+    for (const ch of next.slice(common)) {
+      if (ch === ' ') onSpacePeek();
+      else if (/^[\x21-\x7E]$/.test(ch)) onRomajiKey(ch.toLowerCase());
+    }
+    touchSeenRef.current = next;
+    if (!touchComposingRef.current && next) {
+      el.value = '';
+      touchSeenRef.current = '';
+    }
+  };
+
+  useEffect(() => {
+    if (isModalOpen) touchInputRef.current?.blur();
+  }, [isModalOpen]);
+
+  useEffect(() => {
+    if (!engineState.lastErrorAt) return;
+    setErrorFlash(true);
+    const timer = window.setTimeout(() => setErrorFlash(false), 240);
+    return () => window.clearTimeout(timer);
+  }, [engineState.lastErrorAt]);
+
+  const kanaChars = Array.from(engineState.normalizedKana);
+  const progressPct =
+    kanaChars.length > 0 ? Math.min(100, (engineState.kanaIndex / kanaChars.length) * 100) : 0;
+
+  const textSegments = useMemo(
+    () =>
+      alignTextToKana(
+        engineState.sentence.text,
+        engineState.sentence.kana,
+        settings.includePunctuation
+      ),
+    [
+      engineState.sentence.id,
+      engineState.sentence.text,
+      engineState.sentence.kana,
+      settings.includePunctuation,
+    ]
+  );
+
+  const activeSegment = useMemo(
+    () =>
+      textSegments.find(
+        (seg) =>
+          seg.kanaEnd > seg.kanaStart &&
+          engineState.kanaIndex >= seg.kanaStart &&
+          engineState.kanaIndex < seg.kanaEnd
+      ) ?? null,
+    [textSegments, engineState.kanaIndex]
+  );
+
+  const showLiveBuffer = !settings.showRomaji || isImeMode;
+  const typedSegmentKana = activeSegment
+    ? engineState.normalizedKana.slice(activeSegment.kanaStart, engineState.kanaIndex)
+    : '';
+  const activeSegmentKana = activeSegment
+    ? engineState.normalizedKana.slice(activeSegment.kanaStart, activeSegment.kanaEnd)
+    : '';
+  const activeSegKey = activeSegment
+    ? `${engineState.sentence.id}:${activeSegment.kanaStart}-${activeSegment.kanaEnd}`
+    : '';
+
+  const [peekedSegKey, setPeekedSegKey] = useState<string | null>(null);
+  const [consecutiveMistypesOnSeg, setConsecutiveMistypesOnSeg] = useState(0);
+
+  useEffect(() => {
+    if (peekTrigger === 0) {
+      setPeekedSegKey(null);
+      return;
+    }
+    if (activeSegKey) {
+      setPeekedSegKey(activeSegKey);
+    }
+  }, [peekTrigger]);
+
+  useEffect(() => {
+    setConsecutiveMistypesOnSeg(0);
+  }, [activeSegKey, engineState.kanaIndex, engineState.correctKeystrokes]);
+
+  useEffect(() => {
+    if (!engineState.lastErrorAt) return;
+    setConsecutiveMistypesOnSeg((n) => n + 1);
+  }, [engineState.lastErrorAt]);
+
+  const isPeekingReading =
+    (!settings.showKana || !settings.showRomaji) &&
+    peekedSegKey !== null &&
+    peekedSegKey === activeSegKey &&
+    activeSegmentKana.length > 0;
+
+  const isKanjiSegment = activeSegment?.kind === 'kanji';
+  // Space on kanji -> furigana above; Space on kana -> romaji hint in input line
+  const peekAsFurigana = isPeekingReading && isKanjiSegment;
+  const showPeekInLine = isPeekingReading && !isKanjiSegment;
+  const activeSegmentRomaji =
+    DIGRAM_KANA_ROMAJI[activeSegmentKana]?.[0] ??
+    SINGLE_KANA_ROMAJI[activeSegmentKana]?.[0] ??
+    (engineState.pendingRomaji + engineState.remainingRomajiHint.slice(0, 3));
+
+  const peekLabel = isKanjiSegment ? t.peekReadingLabel : t.peekInputLabel;
+  const peekHintText = isKanjiSegment ? t.peekHintForReading : t.peekHintForInput;
+  const peekValue = isKanjiSegment ? activeSegmentKana : activeSegmentRomaji;
+
+  const showPeekHint =
+    (!settings.showKana || !settings.showRomaji) &&
+    !isPeekingReading &&
+    activeSegment !== null &&
+    consecutiveMistypesOnSeg >= 2;
+
+  const isSingleSprint = mode.type === 'sentences' && mode.count === 1;
+
+  const visibleMistypedKey = errorFlash && engineState.lastMistypedKey ? engineState.lastMistypedKey : null;
+
+  const remainingHint = engineState.remainingRomajiHint;
+  const nextRomajiChar = remainingHint.length > 0 ? remainingHint[0] : '';
+  const restRomajiHint = remainingHint.length > 1 ? remainingHint.slice(1) : '';
+
+  const isSpaceSegment = (seg: TextSegment) => seg.text.trim() === '';
+
+  const renderSegment = (
+    seg: TextSegment,
+    key: string | number,
+    stateClass: 'done' | 'current' | 'remaining',
+    sentence: SentenceItem,
+    segProgress?: number,
+    isError = false,
+    forceRuby = false
+  ): ReactNode => {
+    if (isFlowMode && isSpaceSegment(seg)) {
+      // narrow breakable gap instead of full-width space
+      return (
+        <span key={key} className={`sentence-seg seg-space ${stateClass}`}>
+          {' '}
+        </span>
+      );
+    }
+
+    const isPeeked = forceRuby && seg.kind === 'kanji' && Boolean(seg.reading);
+    const showRuby = isPeeked || shouldShowFurigana(seg, sentence, settings.furigana);
+
+    const cls = ['sentence-seg', `kind-${seg.kind}`, stateClass, isError ? 'error' : '']
+      .filter(Boolean)
+      .join(' ');
+
+    const segStyle =
+      segProgress !== undefined
+        ? ({ '--seg-progress': `${segProgress}%` } as CSSProperties)
+        : undefined;
+    const anchorProps = stateClass === 'current' ? { 'data-flow-anchor': 'true' } : {};
+
+    if (showRuby) {
+      return (
+        <ruby
+          key={key}
+          className={`${cls} sentence-ruby ${isPeeked ? 'is-peek' : ''}`}
+          data-seg-kind={seg.kind}
+          data-seg-state={stateClass}
+          data-seg-progress={segProgress}
+          style={segStyle}
+          {...anchorProps}
+        >
+          <span className="sentence-ruby-base">{seg.text}</span>
+          <rt className="sentence-rt">{seg.reading}</rt>
+        </ruby>
+      );
+    }
+
+    return (
+      <span
+        key={key}
+        className={cls}
+        data-seg-kind={seg.kind}
+        data-seg-state={stateClass}
+        data-seg-progress={segProgress}
+        style={segStyle}
+        {...anchorProps}
+      >
+        {seg.text}
+      </span>
+    );
+  };
+
+  const renderLiveSegments = () =>
+    textSegments.map((seg, idx) => {
+      const isZeroLength = seg.kanaStart === seg.kanaEnd;
+      let stateClass: 'done' | 'current' | 'remaining' = 'remaining';
+
+      if (isZeroLength) {
+        const passed =
+          engineState.isComplete ||
+          (seg.kanaEnd > 0 ? engineState.kanaIndex >= seg.kanaEnd : engineState.kanaIndex > 0);
+        stateClass = passed ? 'done' : 'remaining';
+      } else if (engineState.kanaIndex >= seg.kanaEnd) {
+        stateClass = 'done';
+      } else if (engineState.kanaIndex >= seg.kanaStart && engineState.kanaIndex < seg.kanaEnd) {
+        stateClass = 'current';
+      }
+
+      const isCurrentKanji = seg.kind === 'kanji' && stateClass === 'current';
+      const segProgress = isCurrentKanji
+        ? Math.round(
+            ((engineState.kanaIndex - seg.kanaStart) / Math.max(1, seg.kanaEnd - seg.kanaStart)) *
+              100
+          )
+        : undefined;
+
+      return renderSegment(
+        seg,
+        idx,
+        stateClass,
+        engineState.sentence,
+        segProgress,
+        stateClass === 'current' && errorFlash,
+        peekAsFurigana && stateClass === 'current'
+      );
+    });
+
+  // cache alignment for surrounding non-active flow lines
+  const segmentCacheRef = useRef<Map<string, TextSegment[]>>(new Map());
+  const getSegments = (sentence: SentenceItem): TextSegment[] => {
+    const key = `${sentence.id}|${settings.includePunctuation ? 1 : 0}|${sentence.text}`;
+    const cache = segmentCacheRef.current;
+    let segs = cache.get(key);
+    if (!segs) {
+      segs = alignTextToKana(sentence.text, sentence.kana, settings.includePunctuation);
+      if (cache.size > 200) cache.clear();
+      cache.set(key, segs);
+    }
+    return segs;
+  };
+
+  const renderStaticSegments = (sentence: SentenceItem, stateClass: 'done' | 'remaining') =>
+    getSegments(sentence).map((seg, idx) =>
+      renderSegment(seg, idx, stateClass, sentence)
+    );
+
+  // keep active line as the 2nd visible row in flow mode
+  const standardTextRef = useRef<HTMLParagraphElement | null>(null);
+  const flowTextRef = useRef<HTMLParagraphElement | null>(null);
+  const glideRef = useRef<HTMLSpanElement | null>(null);
+  const glideStateRef = useRef<{
+    sentenceId: string;
+    top: number;
+    resizeTick: number;
+    isFlowMode: boolean;
+  } | null>(null);
+  const flowFirstIdRef = useRef<string | null>(null);
+  const [glideResizeTick, setGlideResizeTick] = useState(0);
+  const flowFirstId = isFlowMode ? (flowPrevSentences[0]?.id ?? engineState.sentence.id) : null;
+
+  useEffect(() => {
+    const onResize = () => setGlideResizeTick((n) => n + 1);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useLayoutEffect(() => {
+    const textEl = flowTextRef.current;
+    if (!isFlowMode || !textEl) return;
+
+    const lineHeight = parseFloat(getComputedStyle(textEl).lineHeight) || 1;
+    const anchor =
+      textEl.querySelector<HTMLElement>('[data-flow-anchor]') ??
+      textEl.querySelector<HTMLElement>('.flow-line-current');
+    let targetLine = 0;
+    if (anchor) {
+      const mid = anchor.offsetTop + anchor.offsetHeight / 2;
+      targetLine = Math.max(0, Math.floor(mid / lineHeight) - 1);
+    }
+    const transform = `translateY(${-targetLine * lineHeight}px)`;
+
+    //jump without animating when the rendered window shifts
+    const windowChanged = flowFirstIdRef.current !== flowFirstId;
+    flowFirstIdRef.current = flowFirstId;
+    if (windowChanged) {
+      textEl.style.transition = 'none';
+      textEl.style.transform = transform;
+      void textEl.offsetHeight;
+      textEl.style.transition = '';
+    } else {
+      textEl.style.transform = transform;
+    }
+  }, [isFlowMode, flowFirstId, engineState, flowPrevSentences, flowUpcomingSentences, settings.furigana, settings.fontFamily, glideResizeTick]);
+
+  //~75ms gliding highlight plusfill whole kanji by reading progress and not raw kana %
+  const activeKanjiProgressPct = isKanjiSegment && activeSegment
+    ? kanjiFillPercent(
+        activeSegmentKana,
+        engineState.kanaIndex - activeSegment.kanaStart,
+        Array.from(activeSegment.text).length
+      )
+    : 0;
+
+  useLayoutEffect(() => {
+    const textEl = isFlowMode ? flowTextRef.current : standardTextRef.current;
+    const glideEl = glideRef.current;
+    if (!textEl || !glideEl) return;
+
+    const currentEl = textEl.querySelector<HTMLElement>('[data-seg-state="current"]');
+    if (!currentEl || engineState.isComplete) {
+      glideEl.style.opacity = '0';
+      return;
+    }
+
+    const measureEl = currentEl.querySelector<HTMLElement>('.sentence-ruby-base') ?? currentEl;
+    const textRect = textEl.getBoundingClientRect();
+    const elRect = measureEl.getBoundingClientRect();
+    const x = elRect.left - textRect.left;
+    const y = elRect.top - textRect.top;
+    const w = elRect.width;
+    const h = elRect.height;
+
+    const prev = glideStateRef.current;
+    const shouldSnap =
+      !prev ||
+      prev.sentenceId !== engineState.sentence.id ||
+      Math.abs(y - prev.top) > 4 ||
+      prev.resizeTick !== glideResizeTick ||
+      prev.isFlowMode !== isFlowMode;
+
+    glideStateRef.current = {
+      sentenceId: engineState.sentence.id,
+      top: y,
+      resizeTick: glideResizeTick,
+      isFlowMode,
+    };
+
+    /*quite troublesome to adjust don't touch thanks */
+    const transform = `translate3d(${x}px, ${y}px, 0)`;
+    if (shouldSnap) {
+      glideEl.style.transition = 'none';
+      glideEl.style.transform = transform;
+      glideEl.style.width = `${w}px`;
+      glideEl.style.height = `${h}px`;
+      glideEl.style.opacity = '1';
+      void glideEl.offsetHeight;
+      glideEl.style.transition = '';
+    } else {
+      glideEl.style.opacity = '1';
+      glideEl.style.transform = transform;
+      glideEl.style.width = `${w}px`;
+      glideEl.style.height = `${h}px`;
+    }
+  }, [
+    isFlowMode,
+    engineState.sentence.id,
+    engineState.kanaIndex,
+    engineState.isComplete,
+    settings.furigana,
+    settings.fontFamily,
+    settings.includePunctuation,
+    peekAsFurigana,
+    glideResizeTick,
+  ]);
+
+  const renderPrimaryCounter = () => {
+    if (mode.type === 'time') {
+      return (
+        <div className="hud-timer" aria-live="off">
+          {remainingSeconds}
+          <span className="hud-timer-unit">s</span>
+        </div>
+      );
+    }
+    if (mode.type === 'words') {
+      return (
+        <div className="hud-timer">
+          {wordsCompleted}
+          <span className="hud-timer-unit">
+            / {mode.count} {t.hudWordsUnit}
+          </span>
+        </div>
+      );
+    }
+    if (mode.type === 'sentences') {
+      const unit =
+        settings.language === 'en' ? (mode.count === 1 ? 'line' : 'lines') : t.hudSentencesUnit;
+      return (
+        <div className="hud-timer">
+          {sentencesCompleted}
+          <span className="hud-timer-unit">
+            / {mode.count} {unit}
+          </span>
+        </div>
+      );
+    }
+    return (
+      <div className="hud-timer">
+        {sentencesCompleted}
+        <span className="hud-timer-unit">{t.hudSentencesUnit} · ∞</span>
+      </div>
+    );
+  };
+
+  return (
+    <section
+      className={`typing-stage ${touchBridge && touchFocused ? 'is-touch-typing' : ''}`}
+      aria-label="Typing stage"
+      onClick={(e) => {
+        if (isModalOpen) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button:not(.tap-to-type), a, input, textarea')) return;
+        if (touchBridge) {
+          focusTouchInput();
+          return;
+        }
+        if (!isImeMode) return;
+        imeInputRef.current?.focus({ preventScroll: true });
+      }}
+    >
+      {touchBridge && (
+        <input
+          ref={touchInputRef}
+          type="text"
+          className="touch-romaji-input"
+          aria-label={t.tapToTypeLabel}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          enterKeyHint="done"
+          onFocus={() => setTouchFocused(true)}
+          onBlur={() => {
+            setTouchFocused(false);
+            onTouchKeyboardClosed();
+          }}
+          onCompositionStart={() => {
+            touchComposingRef.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            touchComposingRef.current = false;
+            syncTouchInput(e.currentTarget);
+          }}
+          onInput={(e) => syncTouchInput(e.currentTarget)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
+          }}
+        />
+      )}
+
+      {isImeMode && (
+        <input
+          ref={imeInputRef}
+          type="text"
+          className="ime-hidden-input"
+          aria-label="Japanese IME input"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          onCompositionStart={() => {
+            imeComposingRef.current = true;
+            setImeComposingText('');
+            onImeStart();
+          }}
+          onCompositionUpdate={(e) => {
+            setImeComposingText(e.data || e.currentTarget.value);
+          }}
+          onCompositionEnd={(e) => {
+            imeComposingRef.current = false;
+            const committed = e.currentTarget.value || e.data;
+            e.currentTarget.value = '';
+            setImeComposingText('');
+            if (committed) {
+              onImeCommit(committed);
+            }
+          }}
+          onChange={(e) => {
+            if (imeComposingRef.current || (e.nativeEvent as InputEvent).isComposing) {
+              setImeComposingText(e.currentTarget.value);
+              return;
+            }
+            const val = e.currentTarget.value;
+            if (val) {
+              e.currentTarget.value = '';
+              setImeComposingText('');
+              onImeStart();
+              onImeCommit(val);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (imeComposingRef.current || e.nativeEvent.isComposing) return;
+            if (e.key === 'Tab' || e.key === 'Escape') {
+              e.preventDefault();
+              onRestart();
+              return;
+            }
+            if (e.altKey && e.key === ' ') {
+              e.preventDefault();
+              if (!settings.showKana || !settings.showRomaji) {
+                onTriggerPeek();
+              }
+            }
+          }}
+        />
+      )}
+
+      {imeWarning && !isImeMode && (
+        <div className="ime-banner" role="alert">
+          <span>
+            {t.imeWarningLead}
+            <strong>{t.imeWarningStrong}</strong>
+            {t.imeWarningTail}
+          </span>
+          <button
+            type="button"
+            className="ime-banner-close"
+            onClick={onDismissImeWarning}
+          >
+            {t.btnClose}
+          </button>
+        </div>
+      )}
+
+      <div className="hud-bar">
+        <div className="hud-primary">{renderPrimaryCounter()}</div>
+
+        <div className="hud-metrics">
+          {/*hidden (not removed) until the first key so the hud row keeps its height*/}
+          <div className={`hud-stat ${hasStarted ? '' : 'is-idle'}`} aria-hidden={!hasStarted}>
+            <span className="hud-stat-label">KPM</span>
+            <span className="hud-stat-val">{hasStarted ? liveKpm : 0}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className={`stage-card ${errorFlash ? 'error-flash' : ''}`}>
+        <div className="stage-meta">
+          {isFlowMode ? (
+            <span
+              className={`meta-diff meta-diff-${WORD_LEVEL_LV_RANGE[settings.wordLevel][1]}`}
+              data-word-level-label={settings.wordLevel}
+            >
+              {t.wordLevelLabels[settings.wordLevel]} · Lv.
+              {formatLevelRange(WORD_LEVEL_LV_RANGE[settings.wordLevel])}
+            </span>
+          ) : (
+            <span className={`meta-diff meta-diff-${engineState.sentence.difficulty}`}>
+              {t.difficultyLabels[engineState.sentence.difficulty]}
+            </span>
+          )}
+          {engineState.sentence.source && (
+            <>
+              <span className="meta-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="meta-source">{engineState.sentence.source}</span>
+            </>
+          )}
+        </div>
+
+        {isFlowMode ? (
+          <div className="flow-viewport" lang="ja">
+            <p
+              ref={flowTextRef}
+              className={`sentence-text flow-text ${isFuriganaOn(settings.furigana) ? 'with-furigana' : ''}`}
+            >
+              <span
+                ref={glideRef}
+                className={`seg-glide-highlight ${isKanjiSegment ? 'is-kanji' : 'is-kana'} ${errorFlash ? 'is-error' : ''}`}
+                aria-hidden="true"
+              >
+                {isKanjiSegment && (
+                  <>
+                    <span
+                      className="seg-glide-fill"
+                      style={{ width: `${activeKanjiProgressPct}%` }}
+                    />
+                    <span
+                      className="seg-glide-underline"
+                      style={{ width: `${activeKanjiProgressPct}%` }}
+                    />
+                  </>
+                )}
+              </span>
+              {flowPrevSentences.map((sentence) => (
+                <span key={sentence.id} className="flow-line">
+                  {renderStaticSegments(sentence, 'done')}{' '}
+                </span>
+              ))}
+              <span key={engineState.sentence.id} className="flow-line flow-line-current">
+                {renderLiveSegments()}{' '}
+              </span>
+              {flowUpcomingSentences.map((sentence) => (
+                <span key={sentence.id} className="flow-line">
+                  {renderStaticSegments(sentence, 'remaining')}{' '}
+                </span>
+              ))}
+            </p>
+          </div>
+        ) : (
+          <p
+            ref={standardTextRef}
+            className={`sentence-text ${isFuriganaOn(settings.furigana) ? 'with-furigana' : ''}`}
+            lang="ja"
+          >
+            <span
+              ref={glideRef}
+              className={`seg-glide-highlight ${isKanjiSegment ? 'is-kanji' : 'is-kana'} ${errorFlash ? 'is-error' : ''}`}
+              aria-hidden="true"
+            >
+              {isKanjiSegment && (
+                <>
+                  <span
+                    className="seg-glide-fill"
+                    style={{ width: `${activeKanjiProgressPct}%` }}
+                  />
+                  <span
+                    className="seg-glide-underline"
+                    style={{ width: `${activeKanjiProgressPct}%` }}
+                  />
+                </>
+              )}
+            </span>
+            {renderLiveSegments()}
+          </p>
+        )}
+
+        {showLiveBuffer && (
+          <div className="input-buffer" aria-label="入力中バッファ" aria-live="off">
+            <span className="input-buffer-echo">
+              <span className="input-buffer-prefix" aria-hidden="true">
+                ›
+              </span>
+              <span className="input-buffer-content">
+                {typedSegmentKana && (
+                  <span className="input-buffer-kana" lang="ja">
+                    {typedSegmentKana}
+                  </span>
+                )}
+                {isImeMode ? (
+                  imeComposingText && (
+                    <span className="input-buffer-ime-composing" lang="ja">
+                      {imeComposingText}
+                    </span>
+                  )
+                ) : (
+                  engineState.pendingRomaji && (
+                    <span className="input-buffer-romaji">{engineState.pendingRomaji}</span>
+                  )
+                )}
+                {/* rekey per keystroke so blink resets to solid while typing */}
+                <span
+                  key={`${engineState.correctKeystrokes}:${engineState.lastErrorAt ?? 0}:${imeComposingText.length}`}
+                  className="input-buffer-caret"
+                  aria-hidden="true"
+                />
+                {visibleMistypedKey && (
+                  <span className="input-buffer-error">{visibleMistypedKey}</span>
+                )}
+              </span>
+            </span>
+            {showPeekInLine ? (
+              <span
+                className={`input-buffer-peek ${!isKanjiSegment ? 'mono' : ''}`}
+                lang={isKanjiSegment ? 'ja' : undefined}
+                aria-label="現在の単語のヒント"
+              >
+                <span className="input-buffer-peek-label">{peekLabel}</span>
+                {peekValue}
+              </span>
+            ) : isImeMode && (!settings.showKana || !settings.showRomaji) && !isPeekingReading ? (
+              <button
+                type="button"
+                className={`input-buffer-peek-btn ${showPeekHint ? 'is-nudge' : ''}`}
+                onClick={onTriggerPeek}
+                aria-label="Alt+Space for reading hint"
+              >
+                <span className="kbd">Alt+Space</span>
+                {peekHintText}
+              </button>
+            ) : (
+              showPeekHint && (
+                <span className="input-buffer-hint" aria-label="Press Space for hint">
+                  <span className="kbd">Space</span>
+                  {peekHintText}
+                </span>
+              )
+            )}
+          </div>
+        )}
+
+        {!showLiveBuffer && (showPeekInLine || showPeekHint) && (
+          <div className="peek-reading-row" aria-label="Current word hint">
+            {showPeekInLine ? (
+              <span
+                className={`input-buffer-peek ${!isKanjiSegment ? 'mono' : ''}`}
+                lang={isKanjiSegment ? 'ja' : undefined}
+              >
+                <span className="input-buffer-peek-label">{peekLabel}</span>
+                {peekValue}
+              </span>
+            ) : (
+              <span className="input-buffer-hint">
+                <span className="kbd">Space</span>
+                {peekHintText}
+              </span>
+            )}
+          </div>
+        )}
+
+        {settings.showEnglishHint && engineState.sentence.englishHint && (
+          <p className="english-hint">{engineState.sentence.englishHint}</p>
+        )}
+
+        {settings.showKana && (
+          <div className="kana-line" lang="ja" aria-label="かな読み">
+            {kanaChars.map((ch, idx) => {
+              let cls = 'kana-char remaining';
+              if (idx < engineState.kanaIndex) {
+                cls = 'kana-char done';
+              } else if (idx === engineState.kanaIndex) {
+                cls = errorFlash ? 'kana-char current error' : 'kana-char current';
+              }
+              return (
+                <span key={idx} className={cls}>
+                  {ch}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {settings.showRomaji && (
+          <div className="romaji-line" aria-label="ローマ字ガイド">
+            {engineState.completedRomaji && (
+              <span className="romaji-done">{engineState.completedRomaji}</span>
+            )}
+            {engineState.pendingRomaji && (
+              <span className="romaji-pending">{engineState.pendingRomaji}</span>
+            )}
+            {nextRomajiChar && <span className="romaji-next">{nextRomajiChar}</span>}
+            {restRomajiHint && <span className="romaji-remaining">{restRomajiHint}</span>}
+          </div>
+        )}
+
+        {isSingleSprint && (
+          <div className="sprint-progress" aria-label="Single sentence sprint progress">
+            <div className="sprint-progress-track">
+              <div className="sprint-progress-fill" style={{ width: `${progressPct}%` }} />
+            </div>
+            <div className="sprint-progress-meta">
+              <span className="sprint-progress-pct">{Math.round(progressPct)}%</span>
+              <span className="sprint-progress-count">
+                {engineState.kanaIndex} / {kanaChars.length} {t.sprintKanaUnit}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {touchBridge && !touchFocused ? (
+          <button type="button" className="stage-prompt tap-to-type" onClick={focusTouchInput}>
+            <span className="stage-prompt-dot" aria-hidden="true" />
+            <span>{hasStarted ? t.tapToResume : t.tapToType}</span>
+          </button>
+        ) : showOnboardingHint && !touchBridge && (
+          <div className={`stage-prompt ${hasStarted ? 'is-hidden' : ''}`} aria-hidden={hasStarted}>
+            <span className="stage-prompt-dot" aria-hidden="true" />
+            <span>{isImeMode ? t.promptStartIme : t.promptStart}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="stage-actions">
+        <div className="stage-action-buttons">
+          <button type="button" className="quiet-action" onClick={onRestart}>
+            <span>{t.btnRestart}</span>
+            <span className="kbd-group">
+              <span className="kbd">Tab</span>
+              <span className="kbd-sep" aria-hidden="true">/</span>
+              <span className="kbd">Esc</span>
+            </span>
+          </button>
+          <span className="stage-action-sep" aria-hidden="true">·</span>
+          <button type="button" className="quiet-action" onClick={onSkip}>
+            {t.btnSkip}
+          </button>
+        </div>
+
+        {mode.type === 'endless' && hasStarted && (
+          <button type="button" className="quiet-action quiet-action-strong" onClick={onFinishEndless}>
+            <span>{t.btnFinishEndless}</span>
+            <span className="kbd">Ctrl+Enter</span>
+          </button>
+        )}
+      </div>
+
+      {!isSingleSprint && !isFlowMode && nextSentence && (
+        <div className="next-preview" aria-label="次の文のプレビュー">
+          <span className="next-preview-label">Next</span>
+          <span className="next-preview-text" lang="ja">
+            {nextSentence.text}
+          </span>
+        </div>
+      )}
+    </section>
+  );
+}

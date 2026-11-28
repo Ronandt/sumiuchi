@@ -1,0 +1,1322 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useExitTransition } from './utils/useExitTransition';
+import {
+  advanceBookPosition,
+  bookIndexFromId,
+  createBook,
+  deleteBook,
+  loadBook,
+  loadCustomSource,
+  resetBookPosition,
+  saveBook,
+  saveCustomSource,
+  sessionSentences,
+  updateBookSettings,
+  type SavedBook,
+} from './utils/bookLibrary';
+import type { EpubImportOptions, EpubImportResult } from './utils/epubImporter';
+import type {
+  CategoryId,
+  EngineState,
+  RunResult,
+  SentenceItem,
+  SessionMode,
+  UserSettings,
+} from './types';
+import {
+  clearPendingRomaji,
+  createEngineState,
+  normalizeKana,
+  processImeInput,
+  processKeystroke,
+} from './engine/typingEngine';
+import { classifySentence } from './engine/difficulty';
+import { getSentencesByCategory } from './data/sentences';
+import { parseCustomText } from './data/customParser';
+import { generateWordAssortments, type WordLevel } from './data/words';
+import {
+  getCachedSentencesForCategory,
+  loadSentencesForCategory,
+} from './utils/packLoader';
+import { getUiCopy } from './utils/i18n';
+import { Header, SENTENCE_CATEGORIES } from './components/Header';
+import { TypingStage } from './components/TypingStage';
+import { ResultsScreen } from './components/ResultsScreen';
+import { CustomTextModal } from './components/CustomTextModal';
+import { HistoryModal } from './components/HistoryModal';
+import { InfoModal } from './components/InfoModal';
+import {
+  clearHistory,
+  loadCustomText,
+  loadHistory,
+  loadOnboarded,
+  loadPersonalBests,
+  saveCustomText,
+  saveOnboarded,
+  saveRunResult,
+  saveSettings,
+  loadSettings,
+  loadSessionPrefs,
+  saveSessionPrefs,
+  type PersonalBestsMap,
+  type SessionPrefs,
+} from './utils/storage';
+import {
+  computeLevel,
+  loadProfileStats,
+  recordPartialCharsInProfile,
+  recordRunInProfile,
+  saveProfileStats,
+  type ProfileStats,
+} from './utils/profileStats';
+import {
+  getLinkedGoogleUser,
+  getTokenExpiresAt,
+  pushProfileIfSignedIn,
+  signInAndSyncProfile,
+  signOutGoogle,
+  SyncExpiredError,
+  type GoogleUserInfo,
+} from './utils/googleDriveSync';
+import {
+  playKeyClick,
+  playMistype,
+  playSentenceComplete,
+  playSessionComplete,
+  setSoundVolume,
+} from './utils/sound';
+import { balancedShuffle } from './utils/queueShuffle';
+
+function getModeLabel(mode: SessionMode): string {
+  if (mode.type === 'time') return `${mode.seconds}s`;
+  if (mode.type === 'sentences') return `${mode.count}文`;
+  if (mode.type === 'words') return `${mode.count}語`;
+  return 'エンドレス';
+}
+
+const WORDS_PER_LINE = 9;
+
+const KPM_SAMPLE_WARMUP_SEC = 3;
+
+function describeBook(book: SavedBook | null) {
+  if (!book) return null;
+  return {
+    title: book.title,
+    position: book.position,
+    total: book.sentences.length,
+    order: book.order,
+    perSession: book.perSession,
+  };
+}
+
+function normalizeModeForCategory(category: CategoryId, mode: SessionMode): SessionMode {
+  if (category === 'words' && mode.type === 'sentences') return { type: 'time', seconds: 15 };
+  if (category !== 'words' && mode.type === 'words') return { type: 'sentences', count: 1 };
+  return mode;
+}
+
+function getWordModeLineCount(mode: SessionMode): number | null {
+  return mode.type === 'words' ? Math.ceil(mode.count / WORDS_PER_LINE) : null;
+}
+
+function filterCustomForCategory(
+  category: CategoryId,
+  customPool: SentenceItem[]
+): SentenceItem[] {
+  if (customPool.length === 0 || category === 'words' || category === 'custom') return [];
+  if (category === 'all') return customPool;
+  if (category === 'beginner') return customPool.filter((s) => s.difficulty === 0);
+  return customPool.filter(
+    (s) =>
+      classifySentence(s.text, s.rubyWords?.length ?? 0, false, s.nameWords).category === category
+  );
+}
+
+function blendCustomIntoPool(
+  basePool: SentenceItem[],
+  customPool: SentenceItem[]
+): SentenceItem[] {
+  if (customPool.length === 0) return basePool;
+  const seen = new Set(basePool.map((s) => s.text));
+  const uniqueCustom = customPool.filter((s) => !seen.has(s.text));
+  if (uniqueCustom.length === 0) return basePool;
+  // cap custom share at ~18% so a 500-page epub doesn't hijack the whole queue
+  const cap = Math.min(uniqueCustom.length, Math.max(15, Math.round(basePool.length * 0.18)));
+  const sampled =
+    uniqueCustom.length <= cap
+      ? uniqueCustom
+      : balancedShuffle(uniqueCustom).slice(0, cap);
+  return [...basePool, ...sampled];
+}
+
+function buildQueue(
+  category: CategoryId,
+  customSentences: SentenceItem[],
+  includePunctuation: boolean,
+  wordLevel: WordLevel = 'all',
+  sourcePool?: SentenceItem[],
+  wordTotal?: number,
+  initialRecentLevels?: number[],
+  mixCustomIntoAll: boolean = false
+): SentenceItem[] {
+  if (category === 'words' && !sourcePool) {
+    return generateWordAssortments(40, WORDS_PER_LINE, wordLevel, wordTotal);
+  }
+  const rawPool = sourcePool ?? getCachedSentencesForCategory(category, customSentences);
+  const validBase = rawPool.filter(
+    (s) => normalizeKana(s.kana, includePunctuation).length > 0
+  );
+  const matchingCustom =
+    mixCustomIntoAll && category !== 'custom' && category !== 'words'
+      ? filterCustomForCategory(
+          category,
+          customSentences.filter((s) => normalizeKana(s.kana, includePunctuation).length > 0)
+        )
+      : [];
+  const pool =
+    matchingCustom.length > 0 ? blendCustomIntoPool(validBase, matchingCustom) : validBase;
+  if (pool.length === 0) {
+    return getSentencesByCategory('all').slice(0, 20);
+  }
+  if (category === 'custom') {
+    // keep pasted order, loop if short so timed runs don't starve
+    const out: SentenceItem[] = [];
+    while (out.length < Math.max(pool.length, 25)) {
+      out.push(...pool);
+    }
+    return out;
+  }
+  return balancedShuffle(pool, {
+    maxConsecutiveLevel: 2,
+    initialRecentLevels,
+  });
+}
+
+interface SessionCounters {
+  correctKeystrokes: number;
+  mistypes: number;
+  streak: number;
+  maxStreak: number;
+  sentencesCompleted: number;
+  mistypedKana: Record<string, number>;
+}
+
+const EMPTY_COUNTERS: SessionCounters = {
+  correctKeystrokes: 0,
+  mistypes: 0,
+  streak: 0,
+  maxStreak: 0,
+  sentencesCompleted: 0,
+  mistypedKana: {},
+};
+
+export default function App() {
+
+  const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
+  const [initialSession] = useState<SessionPrefs>(() => {
+    const saved = loadSessionPrefs();
+    const hasCustom = loadCustomText().trim().length > 0 || (loadCustomSource() === 'book' && loadBook() !== null);
+    const category = saved.category === 'custom' && !hasCustom ? saved.lastSentenceCategory : saved.category;
+    return { ...saved, category, mode: normalizeModeForCategory(category, saved.mode) };
+  });
+  const [category, setCategory] = useState<CategoryId>(initialSession.category);
+  const [lastSentenceCategory, setLastSentenceCategory] = useState<CategoryId>(
+    initialSession.lastSentenceCategory
+  );
+  const [mode, setMode] = useState<SessionMode>(initialSession.mode);
+
+  const [customRawText, setCustomRawText] = useState<string>(() => loadCustomText());
+  const bookRef = useRef<SavedBook | null>(loadCustomSource() === 'book' ? loadBook() : null);
+  const [savedBookInfo, setSavedBookInfo] = useState(() => describeBook(bookRef.current));
+  const [customSentences, setCustomSentences] = useState<SentenceItem[]>(() => {
+    if (bookRef.current) return sessionSentences(bookRef.current);
+    const saved = loadCustomText();
+    return saved ? parseCustomText(saved) : [];
+  });
+
+  const [queue, setQueue] = useState<SentenceItem[]>(() => {
+    const q = buildQueue(
+      initialSession.category,
+      customSentences,
+      settings.includePunctuation,
+      settings.wordLevel,
+      undefined,
+      initialSession.mode.type === 'words' ? initialSession.mode.count : undefined,
+      undefined,
+      settings.mixCustomIntoAll
+    );
+    if (
+      initialSession.category !== 'custom' &&
+      initialSession.category !== 'words' &&
+      initialSession.category !== 'long'
+    ) {
+      const idx = q.findIndex((s) => s.text.length >= 30 && s.text.length <= 52);
+      if (idx > 0) [q[0], q[idx]] = [q[idx], q[0]];
+    }
+    return q;
+  });
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [engineState, setEngineState] = useState<EngineState>(() =>
+    createEngineState(queue[0], settings.includePunctuation)
+  );
+
+  const [counters, setCounters] = useState<SessionCounters>(EMPTY_COUNTERS);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [runResult, setRunResult] = useState<RunResult | null>(null);
+  const [lastSentenceSource, setLastSentenceSource] = useState<string | null>(null);
+  const [isNewBest, setIsNewBest] = useState(false);
+
+  const [history, setHistory] = useState<RunResult[]>(() => loadHistory());
+  const [bests, setBests] = useState<PersonalBestsMap>(() => loadPersonalBests());
+  const [profileStats, setProfileStats] = useState<ProfileStats>(() => loadProfileStats());
+  const [googleUser, setGoogleUser] = useState<GoogleUserInfo | null>(() => getLinkedGoogleUser());
+  const [syncPaused, setSyncPaused] = useState(
+    () => getLinkedGoogleUser() !== null && getTokenExpiresAt() <= Date.now() + 30_000
+  );
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [tokenExpiresAt, setTokenExpiresAt] = useState(() => getTokenExpiresAt());
+  const profileStatsRef = useRef<ProfileStats>(profileStats);
+  profileStatsRef.current = profileStats;
+
+  //upload after a run; local stats are already saved, so failures only flip the label to paused
+  const syncProfileInBackground = useCallback((nextProfile: ProfileStats) => {
+    if (getTokenExpiresAt() === 0) {
+      if (getLinkedGoogleUser()) setSyncPaused(true);
+      return;
+    }
+    setSyncBusy(true);
+    pushProfileIfSignedIn(nextProfile)
+      .then((merged) => {
+        if (merged) {
+          profileStatsRef.current = merged;
+          saveProfileStats(merged);
+          setProfileStats(merged);
+        } else {
+          setSyncPaused(true);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof SyncExpiredError) setSyncPaused(true);
+      })
+      .finally(() => setSyncBusy(false));
+  }, []);
+
+  //flip to paused the moment the hour-long token runs out, so "Synced" is never stale
+  useEffect(() => {
+    if (!tokenExpiresAt) return;
+    const ms = tokenExpiresAt - 30_000 - Date.now();
+    if (ms <= 0) {
+      setSyncPaused(true);
+      return;
+    }
+    const id = window.setTimeout(() => setSyncPaused(true), ms);
+    return () => window.clearTimeout(id);
+  }, [tokenExpiresAt]);
+
+  const [showCustomModal, setShowCustomModal] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [showInfoModal, setShowInfoModal] = useState(false);
+  const [showDisplayPopover, setShowDisplayPopover] = useState(false);
+  const [imeWarning, setImeWarning] = useState(false);
+  const [peekTrigger, setPeekTrigger] = useState(0);
+  const [isFocusActive, setIsFocusActive] = useState(false);
+  const [showOnboardingHint, setShowOnboardingHint] = useState<boolean>(() => !loadOnboarded());
+  const customModal = useExitTransition(showCustomModal);
+  const historyModal = useExitTransition(showHistoryModal);
+  const infoModal = useExitTransition(showInfoModal);
+
+  const startedAtRef = useRef<number | null>(null);
+  const mouseOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const isRetryQueueRef = useRef<boolean>(false);
+  const recentLevelsRef = useRef<number[]>([queue[0].difficulty]);
+  const kpmHistoryRef = useRef<number[]>([]);
+  const lastSampledSecRef = useRef<number>(0);
+  const countersRef = useRef<SessionCounters>(EMPTY_COUNTERS);
+  const engineStateRef = useRef<EngineState>(engineState);
+  const queueRef = useRef<SentenceItem[]>(queue);
+  const queueIndexRef = useRef<number>(queueIndex);
+  const finishedRef = useRef<boolean>(false);
+  const finishedAtRef = useRef<number>(0);
+
+  engineStateRef.current = engineState;
+  queueRef.current = queue;
+  queueIndexRef.current = queueIndex;
+  countersRef.current = counters;
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', settings.theme);
+    document.documentElement.setAttribute('data-font', settings.fontFamily);
+    document.documentElement.lang = settings.language;
+    document.title =
+      settings.language === 'ja'
+        ? '墨打 | 日本語タイピング'
+        : '墨打 Sumiuchi | Japanese Typing';
+    saveSettings(settings);
+  }, [settings]);
+
+  //retry runs borrow a category + line count, so they aren't saved as the user's pick
+  useEffect(() => {
+    if (isRetryQueueRef.current) return;
+    saveSessionPrefs({ category, lastSentenceCategory, mode });
+  }, [category, lastSentenceCategory, mode]);
+
+  useEffect(() => {
+    setSoundVolume(settings.soundVolume);
+  }, [settings.soundVolume]);
+
+
+  useEffect(() => {
+    if (isRetryQueueRef.current) return;
+    if (category === 'custom' || category === 'words' || category === 'beginner') return;
+    let active = true;
+
+    loadSentencesForCategory(category, customSentences).then((fullPool) => {
+      if (!active || fullPool.length === 0) return;
+      const validBase = fullPool.filter(
+        (s) => normalizeKana(s.kana, settings.includePunctuation).length > 0
+      );
+      const matchingCustom =
+        settings.mixCustomIntoAll && customSentences.length > 0
+          ? filterCustomForCategory(
+              category,
+              customSentences.filter(
+                (s) => normalizeKana(s.kana, settings.includePunctuation).length > 0
+              )
+            )
+          : [];
+      const validPool =
+        matchingCustom.length > 0 ? blendCustomIntoPool(validBase, matchingCustom) : validBase;
+      if (validPool.length === 0) return;
+
+      const currentQueue = queueRef.current;
+      const currentIdx = queueIndexRef.current;
+      // keep current line (and next preview if already typing) so the text doesn't jump
+      const keepThrough = startedAtRef.current ? currentIdx + 1 : currentIdx;
+      const kept = currentQueue.slice(0, keepThrough + 1);
+      const keptTexts = new Set(kept.map((s) => s.text));
+      const remaining = balancedShuffle(
+        validPool.filter((s) => !keptTexts.has(s.text)),
+        {
+          maxConsecutiveLevel: 2,
+          initialRecentLevels: kept.slice(-2).map((s) => s.difficulty),
+        }
+      );
+
+      if (remaining.length > 0) {
+        const updatedQueue = [...kept, ...remaining];
+        queueRef.current = updatedQueue;
+        setQueue(updatedQueue);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [category, customSentences, settings.includePunctuation, settings.mixCustomIntoAll]);
+
+  const blurActiveElement = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
+  const beginRun = useCallback(
+    (runQueue: SentenceItem[], includePunctuation: boolean, isRetryQueue: boolean) => {
+      const freshEngine = createEngineState(runQueue[0], includePunctuation);
+
+      finishedRef.current = false;
+      finishedAtRef.current = 0;
+      isRetryQueueRef.current = isRetryQueue;
+      startedAtRef.current = null;
+      kpmHistoryRef.current = [];
+      lastSampledSecRef.current = 0;
+      countersRef.current = { ...EMPTY_COUNTERS, mistypedKana: {} };
+      queueRef.current = runQueue;
+      queueIndexRef.current = 0;
+      engineStateRef.current = freshEngine;
+
+      setQueue(runQueue);
+      setQueueIndex(0);
+      setEngineState(freshEngine);
+      setCounters({ ...EMPTY_COUNTERS, mistypedKana: {} });
+      setHasStarted(false);
+      setElapsedMs(0);
+      setRunResult(null);
+      setLastSentenceSource(null);
+      setIsNewBest(false);
+      setPeekTrigger(0);
+      setIsFocusActive(false);
+      mouseOriginRef.current = null;
+      if (loadOnboarded()) {
+        setShowOnboardingHint(false);
+      }
+      blurActiveElement();
+    },
+    []
+  );
+
+  const resetSession = useCallback(
+    (
+      nextCategory: CategoryId = category,
+      nextMode: SessionMode = mode,
+      nextIncludePunctuation: boolean = settings.includePunctuation,
+      nextCustomSentences: SentenceItem[] = customSentences,
+      nextWordLevel: WordLevel = settings.wordLevel
+    ) => {
+      //bank chars from aborted mid-run restarts without affecting run count/bests
+      if (!finishedRef.current && countersRef.current.correctKeystrokes > 0) {
+        const nextProfile = recordPartialCharsInProfile(
+          profileStatsRef.current,
+          countersRef.current.correctKeystrokes
+        );
+        profileStatsRef.current = nextProfile;
+        saveProfileStats(nextProfile);
+        setProfileStats(nextProfile);
+        syncProfileInBackground(nextProfile);
+      }
+      nextMode = normalizeModeForCategory(nextCategory, nextMode);
+      if (nextCategory === 'custom' && bookRef.current) {
+        nextCustomSentences = sessionSentences(bookRef.current);
+        setCustomSentences(nextCustomSentences);
+      }
+      const freshQueue = buildQueue(
+        nextCategory,
+        nextCustomSentences,
+        nextIncludePunctuation,
+        nextWordLevel,
+        undefined,
+        nextMode.type === 'words' ? nextMode.count : undefined,
+        nextCategory === category ? recentLevelsRef.current : undefined,
+        settings.mixCustomIntoAll
+      );
+      const firstSentence = freshQueue[0];
+      recentLevelsRef.current =
+        nextCategory === category
+          ? [...recentLevelsRef.current, firstSentence.difficulty].slice(-2)
+          : [firstSentence.difficulty];
+      setCategory(nextCategory);
+      if (SENTENCE_CATEGORIES.includes(nextCategory)) {
+        setLastSentenceCategory(nextCategory);
+      }
+      setMode(nextMode);
+      beginRun(freshQueue, nextIncludePunctuation, false);
+    },
+    [
+      category,
+      mode,
+      settings.includePunctuation,
+      settings.wordLevel,
+      settings.mixCustomIntoAll,
+      customSentences,
+      beginRun,
+    ]
+  );
+
+  const retryRun = useCallback(() => {
+    if (queueRef.current.length === 0) return;
+    beginRun(queueRef.current, settings.includePunctuation, isRetryQueueRef.current);
+  }, [settings.includePunctuation, beginRun]);
+
+  const finishSession = useCallback(
+    (finalCounters: SessionCounters, forcedDurationSec?: number) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+
+      const now = Date.now();
+      finishedAtRef.current = now;
+      const rawSec =
+        forcedDurationSec ??
+        Math.max(1, Math.round(((startedAtRef.current ? now - startedAtRef.current : 1000) / 1000) * 10) / 10);
+      const minutes = Math.max(rawSec / 60, 1 / 60);
+
+      const kpm = Math.round(finalCounters.correctKeystrokes / minutes);
+      const wpm = Math.round(kpm / 5);
+      const totalAttempts = finalCounters.correctKeystrokes + finalCounters.mistypes;
+      // floor not round, 283/284 shouldn't brag about 100%
+      const accuracy =
+        totalAttempts > 0 ? Math.floor((finalCounters.correctKeystrokes / totalAttempts) * 100) : 100;
+
+      const historySamples =
+        kpmHistoryRef.current.length > 0 ? [...kpmHistoryRef.current, kpm] : [kpm];
+
+      const touched = queueRef.current.slice(0, queueIndexRef.current + 1);
+      const seenTexts = new Set<string>();
+      const runSentences: SentenceItem[] = [];
+      for (const s of touched) {
+        if (!seenTexts.has(s.text)) {
+          seenTexts.add(s.text);
+          runSentences.push(s);
+          if (runSentences.length >= 30) break;
+        }
+      }
+
+      const result: RunResult = {
+        id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: now,
+        category,
+        modeLabel: getModeLabel(mode),
+        kpm,
+        wpm,
+        accuracy,
+        correctKeystrokes: finalCounters.correctKeystrokes,
+        mistypes: finalCounters.mistypes,
+        sentencesCompleted: finalCounters.sentencesCompleted,
+        maxStreak: finalCounters.maxStreak,
+        durationSeconds: Math.round(rawSec),
+        kpmHistory: historySamples,
+        mistypedKana: { ...finalCounters.mistypedKana },
+        sentences: runSentences,
+      };
+
+      const saved = saveRunResult(result);
+      setHistory(saved.history);
+      setBests(saved.bests);
+      setIsNewBest(saved.isNewBest);
+
+      const nextProfile = recordRunInProfile(profileStatsRef.current, result);
+      profileStatsRef.current = nextProfile;
+      saveProfileStats(nextProfile);
+      setProfileStats(nextProfile);
+      syncProfileInBackground(nextProfile);
+
+      setLastSentenceSource(engineStateRef.current.sentence.source ?? null);
+      setRunResult(result);
+      setIsFocusActive(false);
+      mouseOriginRef.current = null;
+
+      if (settings.soundVolume !== 'off') {
+        playSessionComplete();
+      }
+    },
+    [category, mode, settings.soundVolume]
+  );
+
+  const advanceSentence = useCallback(
+    (incPunctuation: boolean) => {
+      let currentQueue = queueRef.current;
+      let nextIdx = queueIndexRef.current + 1;
+
+      // word-count runs have an exact queue length, don't top them up
+      if (mode.type !== 'words' && nextIdx >= currentQueue.length - 2) {
+        const more = buildQueue(
+          category,
+          customSentences,
+          incPunctuation,
+          settings.wordLevel,
+          undefined,
+          undefined,
+          recentLevelsRef.current,
+          settings.mixCustomIntoAll
+        );
+        currentQueue = [...currentQueue, ...more];
+        queueRef.current = currentQueue;
+        setQueue(currentQueue);
+      }
+
+      const nextSentence = currentQueue[nextIdx];
+      recentLevelsRef.current = [...recentLevelsRef.current, nextSentence.difficulty].slice(-2);
+      const nextEngine = createEngineState(nextSentence, incPunctuation);
+      queueIndexRef.current = nextIdx;
+      engineStateRef.current = nextEngine;
+      setQueueIndex(nextIdx);
+      setEngineState(nextEngine);
+    },
+    [category, mode, customSentences, settings.wordLevel, settings.mixCustomIntoAll]
+  );
+
+  const recordBookProgress = useCallback((sentence: SentenceItem) => {
+    const book = bookRef.current;
+    const index = bookIndexFromId(sentence.id);
+    if (!book || index === null || book.order !== 'sequential') return;
+    book.position = (index + 1) % book.sentences.length;
+    advanceBookPosition(index, book.sentences.length);
+    setSavedBookInfo(describeBook(book));
+  }, []);
+
+  useEffect(() => {
+    if (!hasStarted || runResult) return;
+
+    const interval = window.setInterval(() => {
+      if (!startedAtRef.current || finishedRef.current) return;
+      const now = Date.now();
+      const elapsed = now - startedAtRef.current;
+      setElapsedMs(elapsed);
+
+      const elapsedSec = Math.floor(elapsed / 1000);
+      // skip the first few seconds or 3 keystrokes over 1s looks like 900 kpm on the chart
+      if (elapsedSec > lastSampledSecRef.current && elapsedSec >= KPM_SAMPLE_WARMUP_SEC) {
+        lastSampledSecRef.current = elapsedSec;
+        const currentKpm = Math.round((countersRef.current.correctKeystrokes / elapsedSec) * 60);
+        kpmHistoryRef.current.push(currentKpm);
+      }
+
+      if (mode.type === 'time' && elapsed >= mode.seconds * 1000) {
+        finishSession(countersRef.current, mode.seconds);
+      }
+    }, 150);
+
+    return () => window.clearInterval(interval);
+  }, [hasStarted, runResult, mode, finishSession]);
+
+  useEffect(() => {
+    if (!isFocusActive) return;
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!mouseOriginRef.current) {
+        mouseOriginRef.current = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      const dist = Math.hypot(
+        e.clientX - mouseOriginRef.current.x,
+        e.clientY - mouseOriginRef.current.y
+      );
+      if (dist > 8) {
+        setIsFocusActive(false);
+        mouseOriginRef.current = null;
+      }
+    };
+
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    return () => window.removeEventListener('mousemove', onMouseMove);
+  }, [isFocusActive]);
+
+  useEffect(() => {
+    if (
+      !settings.focusMode ||
+      showCustomModal ||
+      showHistoryModal ||
+      showInfoModal ||
+      showDisplayPopover
+    ) {
+      setIsFocusActive(false);
+      mouseOriginRef.current = null;
+    }
+  }, [settings.focusMode, showCustomModal, showHistoryModal, showInfoModal, showDisplayPopover]);
+
+  useEffect(() => {
+    const onCompositionStart = () => {
+      if (settings.inputMode === 'ime') return;
+      if (showCustomModal || showHistoryModal || showInfoModal) return;
+      setImeWarning(true);
+    };
+    window.addEventListener('compositionstart', onCompositionStart);
+    return () => window.removeEventListener('compositionstart', onCompositionStart);
+  }, [settings.inputMode, showCustomModal, showHistoryModal, showInfoModal]);
+
+  const handleImeStart = useCallback(() => {
+    if (runResult || finishedRef.current) return;
+    if (!startedAtRef.current) {
+      startedAtRef.current = Date.now();
+      setHasStarted(true);
+    }
+    saveOnboarded();
+    if (settings.focusMode) {
+      mouseOriginRef.current = null;
+      setIsFocusActive(true);
+    }
+  }, [runResult, settings.focusMode]);
+
+  const commitInputResult = useCallback(
+    (
+      prevEngine: EngineState,
+      nextEngine: EngineState,
+      nextCounters: SessionCounters,
+      completedSentence: boolean,
+      feedback: 'click' | 'mistype' | null
+    ) => {
+      countersRef.current = nextCounters;
+      setCounters(nextCounters);
+
+      if (completedSentence) {
+        recordBookProgress(prevEngine.sentence);
+        const wordModeLines = getWordModeLineCount(mode);
+        if (
+          (mode.type === 'sentences' && nextCounters.sentencesCompleted >= mode.count) ||
+          (wordModeLines !== null && queueIndexRef.current >= wordModeLines - 1)
+        ) {
+          engineStateRef.current = nextEngine;
+          setEngineState(nextEngine);
+          finishSession(nextCounters);
+          return;
+        }
+        if (settings.soundVolume !== 'off') {
+          playSentenceComplete();
+        }
+        advanceSentence(settings.includePunctuation);
+        return;
+      }
+
+      engineStateRef.current = nextEngine;
+      setEngineState(nextEngine);
+      if (settings.soundVolume !== 'off' && feedback) {
+        if (feedback === 'click') playKeyClick();
+        else playMistype();
+      }
+    },
+    [mode, settings.soundVolume, settings.includePunctuation, recordBookProgress, finishSession, advanceSentence]
+  );
+
+  const handleImeCommit = useCallback(
+    (committedText: string) => {
+      if (runResult || finishedRef.current || !committedText) return;
+      handleImeStart();
+
+      const prevEngine = engineStateRef.current;
+      const {
+        state: nextEngine,
+        acceptedChars,
+        mistypedChars,
+        completedSentence,
+      } = processImeInput(prevEngine, committedText, settings.includePunctuation);
+
+      const prevCounters = countersRef.current;
+      const keystrokeDelta = Math.max(
+        0,
+        nextEngine.correctKeystrokes - prevEngine.correctKeystrokes
+      );
+      const nextMistypedKana = { ...prevCounters.mistypedKana };
+      for (const [k, count] of Object.entries(nextEngine.mistypedKana)) {
+        const delta = count - (prevEngine.mistypedKana[k] ?? 0);
+        if (delta > 0) {
+          nextMistypedKana[k] = (nextMistypedKana[k] ?? 0) + delta;
+        }
+      }
+
+      const nextStreak =
+        mistypedChars > 0 ? 0 : prevCounters.streak + (acceptedChars > 0 ? acceptedChars : 0);
+
+      const nextCounters: SessionCounters = {
+        correctKeystrokes: prevCounters.correctKeystrokes + keystrokeDelta,
+        mistypes: prevCounters.mistypes + mistypedChars,
+        streak: nextStreak,
+        maxStreak: Math.max(prevCounters.maxStreak, nextStreak),
+        sentencesCompleted: prevCounters.sentencesCompleted + (completedSentence ? 1 : 0),
+        mistypedKana: nextMistypedKana,
+      };
+
+      const feedback = mistypedChars > 0 ? 'mistype' : acceptedChars > 0 ? 'click' : null;
+      commitInputResult(prevEngine, nextEngine, nextCounters, completedSentence, feedback);
+    },
+    [runResult, handleImeStart, settings.includePunctuation, commitInputResult]
+  );
+
+  const handleRomajiBackspace = useCallback(() => {
+    const prevEngine = engineStateRef.current;
+    if (prevEngine.pendingRomaji.length > 0 || prevEngine.lastMistypedKey !== null) {
+      const cleared = clearPendingRomaji(prevEngine);
+      engineStateRef.current = cleared;
+      setEngineState(cleared);
+    }
+  }, []);
+
+  const handleSpacePeek = useCallback(() => {
+    if (!settings.showKana || !settings.showRomaji) {
+      setPeekTrigger((n) => n + 1);
+    }
+  }, [settings.showKana, settings.showRomaji]);
+
+  const handleRomajiKey = useCallback(
+    (key: string) => {
+      if (runResult || finishedRef.current) return;
+
+      if (/^[\x20-\x7E]$/.test(key) && imeWarning) {
+        setImeWarning(false);
+      }
+
+      if (!startedAtRef.current) {
+        startedAtRef.current = Date.now();
+        setHasStarted(true);
+      }
+
+      if (settings.focusMode) {
+        mouseOriginRef.current = null;
+        setIsFocusActive(true);
+      }
+
+      const prevEngine = engineStateRef.current;
+      const targetKana = prevEngine.normalizedKana[prevEngine.kanaIndex] ?? '';
+      const { state: nextEngine, accepted, completedSentence } = processKeystroke(
+        prevEngine,
+        key
+      );
+      if (accepted) {
+        saveOnboarded();
+      }
+
+      const prevCounters = countersRef.current;
+      const nextMistypedKana = { ...prevCounters.mistypedKana };
+      if (!accepted && targetKana) {
+        nextMistypedKana[targetKana] = (nextMistypedKana[targetKana] ?? 0) + 1;
+      }
+
+      const nextStreak = accepted ? prevCounters.streak + 1 : 0;
+      const nextCounters: SessionCounters = {
+        correctKeystrokes: prevCounters.correctKeystrokes + (accepted ? 1 : 0),
+        mistypes: prevCounters.mistypes + (accepted ? 0 : 1),
+        streak: nextStreak,
+        maxStreak: Math.max(prevCounters.maxStreak, nextStreak),
+        sentencesCompleted: prevCounters.sentencesCompleted + (completedSentence ? 1 : 0),
+        mistypedKana: nextMistypedKana,
+      };
+
+      commitInputResult(
+        prevEngine,
+        nextEngine,
+        nextCounters,
+        completedSentence,
+        accepted ? 'click' : 'mistype'
+      );
+    },
+    [runResult, imeWarning, settings.focusMode, commitInputResult]
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (showCustomModal || showHistoryModal || showInfoModal) {
+        if (e.key === 'Escape') {
+          setShowCustomModal(false);
+          setShowHistoryModal(false);
+          setShowInfoModal(false);
+        }
+        return;
+      }
+
+      if (showDisplayPopover && e.key === 'Escape') {
+        e.preventDefault();
+        setShowDisplayPopover(false);
+        return;
+      }
+
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      const isImeInput = targetEl?.classList.contains('ime-hidden-input') ?? false;
+      // soft keyboards send keydown Unidentified so touch input types via input events instead
+      const isTouchInput = targetEl?.classList.contains('touch-romaji-input') ?? false;
+      if ((tag === 'INPUT' && !isImeInput && !isTouchInput) || tag === 'TEXTAREA') return;
+
+      if ((e.key === 'Tab' || e.key === 'Escape') && !e.isComposing) {
+        e.preventDefault();
+        resetSession();
+        return;
+      }
+
+      if (runResult) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        //lock R after results pop up so it doesn't move user back when an accidental r keystroke happens
+        if (Date.now() - finishedAtRef.current < 240) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          resetSession();
+        } else if (e.key === 'r' || e.key === 'R') {
+          e.preventDefault();
+          retryRun();
+        }
+        return;
+      }
+
+      if (finishedRef.current) return;
+
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key === 'Enter' &&
+        mode.type === 'endless' &&
+        hasStarted
+      ) {
+        e.preventDefault();
+        finishSession(countersRef.current);
+        return;
+      }
+
+      if (settings.inputMode === 'ime') return;
+      if (isTouchInput) return;
+
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleRomajiBackspace();
+        return;
+      }
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        handleSpacePeek();
+        return;
+      }
+
+      if (e.key === 'Process' || e.isComposing) {
+        setImeWarning(true);
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length !== 1) return;
+
+      e.preventDefault();
+      handleRomajiKey(e.key);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    showCustomModal,
+    showHistoryModal,
+    showInfoModal,
+    showDisplayPopover,
+    runResult,
+    mode.type,
+    hasStarted,
+    settings.inputMode,
+    finishSession,
+    resetSession,
+    retryRun,
+    handleRomajiBackspace,
+    handleSpacePeek,
+    handleRomajiKey,
+  ]);
+
+  const handleUpdateSettings = (patch: Partial<UserSettings>) => {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    if (patch.inputMode === 'ime') {
+      setImeWarning(false);
+    }
+    if (
+      typeof patch.includePunctuation === 'boolean' &&
+      patch.includePunctuation !== settings.includePunctuation
+    ) {
+      resetSession(category, mode, patch.includePunctuation, customSentences, next.wordLevel);
+    } else if (patch.wordLevel) {
+      resetSession(
+        category,
+        mode,
+        settings.includePunctuation,
+        customSentences,
+        patch.wordLevel
+      );
+    } else {
+      blurActiveElement();
+    }
+  };
+
+  const handleSelectCategory = (cat: CategoryId) => {
+    resetSession(cat, mode, settings.includePunctuation, customSentences);
+  };
+
+  const handleSelectMode = (nextMode: SessionMode) => {
+    resetSession(category, nextMode, settings.includePunctuation, customSentences);
+  };
+
+  const handleApplyCustomText = (raw: string, parsed: SentenceItem[]) => {
+    bookRef.current = null;
+    saveCustomSource('text');
+    setCustomRawText(raw);
+    setCustomSentences(parsed);
+    saveCustomText(raw);
+    setShowCustomModal(false);
+    resetSession('custom', mode, settings.includePunctuation, parsed);
+  };
+
+  const handleApplyBook = (result: EpubImportResult, options: EpubImportOptions) => {
+    const book = createBook(result.title, result.sentences, options.order, options.maxSentences);
+    // even if localStorage chokes on a huge book, this session still works
+    saveBook(book);
+    saveCustomSource('book');
+    bookRef.current = book;
+    setSavedBookInfo(describeBook(book));
+    setShowCustomModal(false);
+    resetSession('custom', mode, settings.includePunctuation);
+  };
+
+  const handleContinueBook = (
+    fromStart: boolean,
+    drawSettings?: { order: SavedBook['order']; perSession: number }
+  ) => {
+    let book = bookRef.current ?? loadBook();
+    if (!book) return;
+    if (drawSettings) {
+      book = updateBookSettings(book, drawSettings.order, drawSettings.perSession);
+    }
+    if (fromStart) {
+      book.position = 0;
+      resetBookPosition();
+    }
+    bookRef.current = book;
+    saveCustomSource('book');
+    setSavedBookInfo(describeBook(book));
+    setShowCustomModal(false);
+    resetSession('custom', mode, settings.includePunctuation);
+  };
+
+  const handleDeleteBook = () => {
+    deleteBook();
+    bookRef.current = null;
+    setSavedBookInfo(null);
+    const saved = loadCustomText();
+    const textSentences = saved ? parseCustomText(saved) : [];
+    setCustomSentences(textSentences);
+    if (category === 'custom') {
+      if (textSentences.length > 0) {
+        resetSession('custom', mode, settings.includePunctuation, textSentences);
+      } else {
+        resetSession(lastSentenceCategory, mode, settings.includePunctuation, textSentences);
+      }
+    }
+  };
+
+  const handleClearHistory = () => {
+    clearHistory();
+    setHistory([]);
+    setBests({});
+  };
+
+  const handleGoogleSync = async () => {
+    setSyncBusy(true);
+    setSyncError(null);
+    try {
+      const { user, merged } = await signInAndSyncProfile(profileStatsRef.current);
+      profileStatsRef.current = merged;
+      saveProfileStats(merged);
+      setProfileStats(merged);
+      setGoogleUser(user);
+      setSyncPaused(false);
+      setTokenExpiresAt(getTokenExpiresAt());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sync failed';
+      if (msg !== 'cancelled') {
+        setSyncError(msg);
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleGoogleSignOut = () => {
+    signOutGoogle();
+    setGoogleUser(null);
+    setSyncPaused(false);
+    setTokenExpiresAt(0);
+    setSyncError(null);
+  };
+
+  const handleRetrySentences = useCallback(
+    (sentencesToRetry: SentenceItem[]) => {
+      const valid = sentencesToRetry.filter(
+        (s) => normalizeKana(s.kana, settings.includePunctuation).length > 0
+      );
+      if (valid.length === 0) return;
+
+      const nextCategory: CategoryId =
+        valid[0].category && valid[0].category !== 'words' ? valid[0].category : 'custom';
+      const nextMode: SessionMode =
+        valid.length === 1
+          ? { type: 'sentences', count: 1 }
+          : { type: 'sentences', count: valid.length as 1 | 5 | 10 | 20 };
+
+      setShowHistoryModal(false);
+      setCategory(nextCategory);
+      if (SENTENCE_CATEGORIES.includes(nextCategory)) {
+        setLastSentenceCategory(nextCategory);
+      }
+      setMode(nextMode);
+      beginRun(valid, settings.includePunctuation, true);
+    },
+    [settings.includePunctuation, beginRun]
+  );
+
+  const handleSkipSentence = () => {
+    const wordModeLines = getWordModeLineCount(mode);
+    if (wordModeLines !== null && queueIndexRef.current >= wordModeLines - 1) {
+      if (hasStarted) finishSession(countersRef.current);
+      blurActiveElement();
+      return;
+    }
+    recordBookProgress(engineStateRef.current.sentence);
+    advanceSentence(settings.includePunctuation);
+    blurActiveElement();
+  };
+
+  const elapsedSec = Math.max(elapsedMs / 1000, 0.5);
+  const liveKpm = hasStarted ? Math.round((counters.correctKeystrokes / elapsedSec) * 60) : 0;
+  const remainingSeconds =
+    mode.type === 'time' ? Math.max(0, Math.ceil((mode.seconds * 1000 - elapsedMs) / 1000)) : 0;
+
+  const nextSentence = queue[queueIndex + 1] ?? null;
+  const isFlowMode = category === 'words';
+  //drop completed flow lines in chunks of 20 to prevent scroll jitter
+  const flowWindowStart = isFlowMode ? Math.max(0, Math.floor((queueIndex - 2) / 20) * 20) : 0;
+  const flowPrevSentences = isFlowMode ? queue.slice(flowWindowStart, queueIndex) : [];
+  const wordModeLines = getWordModeLineCount(mode);
+  const flowUpcomingEnd =
+    wordModeLines !== null ? Math.min(queueIndex + 4, wordModeLines) : queueIndex + 4;
+  const flowUpcomingSentences = isFlowMode ? queue.slice(queueIndex + 1, flowUpcomingEnd) : [];
+
+  let wordsCompleted = queueIndex * WORDS_PER_LINE;
+  if (mode.type === 'words') {
+    let kanaPos = 0;
+    for (const word of engineState.sentence.kana.split('　')) {
+      kanaPos += normalizeKana(word, settings.includePunctuation).length;
+      if (engineState.isComplete || engineState.kanaIndex >= kanaPos) wordsCompleted++;
+    }
+    wordsCompleted = Math.min(wordsCompleted, mode.count);
+  }
+  const t = getUiCopy(settings.language);
+  const focusActive =
+    settings.focusMode &&
+    isFocusActive &&
+    !runResult &&
+    !showCustomModal &&
+    !showHistoryModal &&
+    !showInfoModal &&
+    !showDisplayPopover;
+
+  return (
+    <div className={`app-shell ${focusActive ? 'focus-active' : ''}`}>
+      <Header
+        category={category}
+        mode={mode}
+        settings={settings}
+        isTypingActive={hasStarted && !runResult}
+        isResultsShown={Boolean(runResult)}        isDisplayOpen={showDisplayPopover}
+        profileLevel={
+          profileStats.totalChars > 0 ? computeLevel(profileStats.totalChars).level : null
+        }
+        hasCustomSentences={customSentences.length > 0}
+        lastSentenceCategory={lastSentenceCategory}
+        onSetDisplayOpen={setShowDisplayPopover}
+        onSelectCategory={handleSelectCategory}
+        onOpenCustomModal={() => {
+          setShowDisplayPopover(false);
+          setShowCustomModal(true);
+        }}
+        onSelectMode={handleSelectMode}
+        onUpdateSettings={handleUpdateSettings}
+        onOpenHistory={() => {
+          setShowDisplayPopover(false);
+          setShowHistoryModal(true);
+        }}
+        onOpenInfo={() => {
+          setShowDisplayPopover(false);
+          setShowInfoModal(true);
+        }}
+        onRestart={() => resetSession()}
+      />
+
+      <main className="app-main">
+        {runResult ? (
+          <ResultsScreen
+            result={runResult}
+            isNewBest={isNewBest}
+            source={lastSentenceSource}
+            history={history}
+            language={settings.language}
+            onRestart={() => resetSession()}
+            onRetry={retryRun}
+            onClearHistory={handleClearHistory}
+          />
+        ) : (
+          <TypingStage
+            engineState={engineState}
+            nextSentence={nextSentence}
+            isFlowMode={isFlowMode}
+            flowPrevSentences={flowPrevSentences}
+            flowUpcomingSentences={flowUpcomingSentences}
+            mode={mode}
+            settings={settings}
+            hasStarted={hasStarted}
+            showOnboardingHint={showOnboardingHint}
+            remainingSeconds={remainingSeconds}
+            sentencesCompleted={counters.sentencesCompleted}
+            wordsCompleted={wordsCompleted}
+            liveKpm={liveKpm}
+            imeWarning={imeWarning}
+            isModalOpen={
+              showCustomModal || showHistoryModal || showInfoModal || showDisplayPopover
+            }
+            peekTrigger={peekTrigger}
+            onDismissImeWarning={() => setImeWarning(false)}
+            onImeStart={handleImeStart}
+            onImeCommit={handleImeCommit}
+            onRomajiKey={handleRomajiKey}
+            onRomajiBackspace={handleRomajiBackspace}
+            onSpacePeek={handleSpacePeek}
+            onTouchKeyboardClosed={() => setIsFocusActive(false)}
+            onTriggerPeek={() => setPeekTrigger((n) => n + 1)}
+            onRestart={() => resetSession()}
+            onSkip={handleSkipSentence}
+            onFinishEndless={() => finishSession(countersRef.current)}
+          />
+        )}
+      </main>
+
+      <footer className="app-footer">
+        <div className="footer-shortcuts">
+          <span className="footer-shortcut-item">
+            <span className="kbd">
+              {settings.inputMode === 'ime' ? 'Alt+Space' : 'Space'}
+            </span>
+            <span>{t.footerPeek}</span>
+          </span>
+        </div>
+        <span className="footer-corpus-meta">
+          <span>墨打 · Sumiuchi</span>
+          <span className="footer-meta-sep" aria-hidden="true">·</span>
+          <a
+            className="footer-github-link"
+            href="https://github.com/Ronandt/sumiuchi"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+        </span>
+      </footer>
+
+      {customModal.mounted && (
+        <CustomTextModal
+          closing={customModal.closing}
+          initialText={customRawText}
+          initialTab={bookRef.current ? 'epub' : 'text'}
+          savedBook={savedBookInfo ?? describeBook(loadBook())}
+          language={settings.language}
+          mixCustomIntoAll={settings.mixCustomIntoAll}
+          onToggleMixCustom={(enabled) => handleUpdateSettings({ mixCustomIntoAll: enabled })}
+          onApply={handleApplyCustomText}
+          onApplyBook={handleApplyBook}
+          onContinueBook={handleContinueBook}
+          onDeleteBook={handleDeleteBook}
+          onClose={() => setShowCustomModal(false)}
+        />
+      )}
+
+      {historyModal.mounted && (
+        <HistoryModal
+          closing={historyModal.closing}
+          history={history}
+          bests={bests}
+          profileStats={profileStats}
+          googleUser={googleUser}
+          syncBusy={syncBusy}
+          syncPaused={syncPaused}
+          syncError={syncError}
+          language={settings.language}
+          onGoogleSync={handleGoogleSync}
+          onGoogleSignOut={handleGoogleSignOut}
+          onRetrySentences={handleRetrySentences}
+          onClearHistory={handleClearHistory}
+          onClose={() => setShowHistoryModal(false)}
+        />
+      )}
+
+      {infoModal.mounted && (
+        <InfoModal
+          closing={infoModal.closing}
+          language={settings.language}
+          focusMode={settings.focusMode}
+          onToggleFocusMode={() => handleUpdateSettings({ focusMode: !settings.focusMode })}
+          onClose={() => setShowInfoModal(false)}
+        />
+      )}
+    </div>
+  );
+}

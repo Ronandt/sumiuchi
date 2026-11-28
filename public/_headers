@@ -1,0 +1,23 @@
+#cloudflare pages / netlify response headers
+
+#prevent browser double-gunzipping kuromoji's .dat.gz dictionary files
+/kuromoji-dict/*
+  Content-Type: application/octet-stream
+  ! Content-Encoding
+  Cache-Control: public, max-age=31536000, immutable
+
+#content-hashed vite bundles
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+#service worker must always re-check so new deploys reach installed apps
+/sw.js
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: no-cache
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

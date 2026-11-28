@@ -1,0 +1,608 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { SentenceItem } from '../types';
+import { parseCustomText } from '../data/customParser';
+import {
+  importEpubFile,
+  type EpubImportOptions,
+  type EpubImportResult,
+  type EpubImportStage,
+} from '../utils/epubImporter';
+import { getUiCopy, type UiLanguage } from '../utils/i18n';
+
+export interface SavedBookSummary {
+  title: string;
+  position: number;
+  total: number;
+  order: 'sequential' | 'shuffled';
+  perSession: number;
+}
+
+interface CustomTextModalProps {
+  initialText: string;
+  initialTab?: 'text' | 'epub';
+  //previously imported book if any
+  savedBook?: SavedBookSummary | null;
+  language: UiLanguage;
+  mixCustomIntoAll: boolean;
+  onToggleMixCustom: (enabled: boolean) => void;
+  onApply: (rawText: string, parsed: SentenceItem[]) => void;
+  onApplyBook: (result: EpubImportResult, options: EpubImportOptions) => void;
+  onContinueBook: (
+    fromStart: boolean,
+    drawSettings?: { order: 'sequential' | 'shuffled'; perSession: number }
+  ) => void;
+  onDeleteBook: () => void;
+  onClose: () => void;
+  //true while closing fade plays
+  closing?: boolean;
+}
+
+const SAMPLE_CUSTOM_TEXT = `日本語[にほんご]の直接[ちょくせつ]ローマ字[じ]入力[にゅうりょく]を練習[れんしゅう]します。
+吾輩は猫である。名前はまだ無い。 | わがはいはねこである。なまえはまだない。
+あさのかぜがここちよく、まどをあけてしんこきゅうした。`;
+
+const MAX_SENTENCE_OPTIONS: Array<50 | 100 | 200 | 0> = [50, 100, 200, 0];
+
+export function CustomTextModal({
+  initialText,
+  initialTab = 'text',
+  savedBook = null,
+  language,
+  mixCustomIntoAll,
+  onToggleMixCustom,
+  onApply,
+  onApplyBook,
+  onContinueBook,
+  onDeleteBook,
+  onClose,
+  closing = false,
+}: CustomTextModalProps) {
+  const t = getUiCopy(language);
+  const isEn = language === 'en';
+
+  const [tab, setTab] = useState<'text' | 'epub'>(initialTab);
+  const [rawText, setRawText] = useState(initialText);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [epubOptions, setEpubOptions] = useState<EpubImportOptions>({
+    order: savedBook?.order ?? 'sequential',
+    minLength: 15,
+    maxLength: 75,
+    maxSentences: savedBook && MAX_SENTENCE_OPTIONS.includes(savedBook.perSession as 0)
+      ? (savedBook.perSession as EpubImportOptions['maxSentences'])
+      : 100,
+    skipAteji: true,
+  });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  //show saved book until a new file is dropped
+  const continuing = Boolean(savedBook) && !selectedFile;
+  const drawSettings = { order: epubOptions.order, perSession: epubOptions.maxSentences };
+  const [epubStage, setEpubStage] = useState<EpubImportStage | null>(null);
+  const [epubResult, setEpubResult] = useState<EpubImportResult | null>(null);
+  const [epubError, setEpubError] = useState<string | null>(null);
+
+  const parsedText = useMemo(() => parseCustomText(rawText), [rawText]);
+
+  //only re-parse when the file or extraction filters change (order/session size don't affect which sentences exist)
+  const { minLength, maxLength, skipAteji } = epubOptions;
+  useEffect(() => {
+    if (!selectedFile) return;
+    let cancelled = false;
+    setEpubError(null);
+    setEpubResult(null);
+    setEpubStage('dict');
+
+    importEpubFile(selectedFile, { minLength, maxLength, skipAteji }, (stage) => {
+      if (!cancelled) setEpubStage(stage);
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setEpubStage(null);
+        if (res.sentences.length === 0) {
+          setEpubError(
+            isEn
+              ? 'No typeable Japanese sentences matched these length filters.'
+              : '指定した条件に合う日本語の文が見つかりませんでした。文字数設定を調整してみてください。'
+          );
+        } else {
+          setEpubResult(res);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setEpubStage(null);
+        setEpubError(
+          err instanceof Error
+            ? err.message
+            : isEn
+              ? 'Failed to read EPUB file.'
+              : 'EPUBファイルの読み込みに失敗しました。'
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFile, minLength, maxLength, skipAteji, isEn]);
+
+  const handleFilePicked = (file: File | null | undefined) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.epub')) {
+      setEpubError(
+        isEn ? 'Please select an .epub file.' : '.epub ファイルを選択してください。'
+      );
+      return;
+    }
+    setSelectedFile(file);
+  };
+
+  const handleStart = () => {
+    if (tab === 'text') {
+      if (parsedText.length === 0) return;
+      onApply(rawText, parsedText);
+    } else {
+      if (!epubResult || epubResult.sentences.length === 0) return;
+      onApplyBook(epubResult, epubOptions);
+    }
+  };
+
+  const renderDrawControls = () => (
+    <>
+      <div className="epub-param-row">
+        <span className="popover-label">{isEn ? 'Order' : '順序'}</span>
+        <div className="popover-segments">
+          <button
+            type="button"
+            className={`popover-seg ${epubOptions.order === 'sequential' ? 'active' : ''}`}
+            onClick={() => setEpubOptions((o) => ({ ...o, order: 'sequential' }))}
+          >
+            {isEn ? 'Sequential' : '先頭から'}
+          </button>
+          <button
+            type="button"
+            className={`popover-seg ${epubOptions.order === 'shuffled' ? 'active' : ''}`}
+            onClick={() => setEpubOptions((o) => ({ ...o, order: 'shuffled' }))}
+          >
+            {isEn ? 'Shuffled' : 'ランダム'}
+          </button>
+        </div>
+      </div>
+      <div className="epub-param-row">
+        <span className="popover-label">{isEn ? 'Per session' : '1回の文数'}</span>
+        <div className="popover-segments">
+          {MAX_SENTENCE_OPTIONS.map((cnt) => (
+            <button
+              key={cnt}
+              type="button"
+              className={`popover-seg nav-mono ${epubOptions.maxSentences === cnt ? 'active' : ''}`}
+              onClick={() => setEpubOptions((o) => ({ ...o, maxSentences: cnt }))}
+            >
+              {cnt === 0 ? (isEn ? 'All' : 'すべて') : cnt}
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+
+  const stageLabel = (() => {
+    if (epubStage === 'dict') {
+      return isEn ? 'Loading Japanese dictionary…' : '日本語辞書を読み込み中…';
+    }
+    if (epubStage === 'unzip') {
+      return isEn ? 'Reading EPUB archive…' : 'EPUBを展開中…';
+    }
+    if (epubStage === 'extract') {
+      return isEn ? 'Extracting sentences…' : '本文から文を抽出中…';
+    }
+    return null;
+  })();
+
+  const bookTotal = epubResult?.sentences.length ?? 0;
+  const perSession = epubOptions.maxSentences > 0 ? Math.min(epubOptions.maxSentences, bookTotal) : bookTotal;
+  const activeCount = tab === 'text' ? parsedText.length : perSession;
+
+  return (
+    <div
+      className={`modal-backdrop ${closing ? 'is-closing' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="custom-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal-card custom-modal-card">
+        <div className="modal-header">
+          <h2 id="custom-modal-title" className="modal-title">
+            {t.customTitle}
+          </h2>
+          <button type="button" className="modal-close" onClick={onClose} aria-label={t.btnClose}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="modal-body">
+          <div className="modal-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'text'}
+              className={`modal-tab-btn ${tab === 'text' ? 'active' : ''}`}
+              onClick={() => setTab('text')}
+              data-custom-tab="text"
+            >
+              {isEn ? 'Text' : 'テキスト'}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'epub'}
+              className={`modal-tab-btn ${tab === 'epub' ? 'active' : ''}`}
+              onClick={() => setTab('epub')}
+              data-custom-tab="epub"
+            >
+              {isEn ? 'EPUB' : 'EPUB読込'}
+            </button>
+          </div>
+
+          {tab === 'text' ? (
+            <>
+              <div className="syntax-guide">
+                <div className="syntax-item">
+                  <span className="syntax-label">{t.customTipFuriganaTitle}</span>
+                  <code>日本語[にほんご]の練習[れんしゅう]</code>
+                </div>
+                <div className="syntax-item">
+                  <span className="syntax-label">{t.customTipPipeTitle}</span>
+                  <code>{t.customTipPipeCode}</code>
+                </div>
+                <div className="syntax-item">
+                  <span className="syntax-label">{t.customTipKanaTitle}</span>
+                  <code>{t.customTipKanaCode}</code>
+                </div>
+              </div>
+
+              <textarea
+                className="custom-textarea"
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
+                placeholder={t.customPlaceholder}
+                autoFocus
+              />
+
+              {parsedText.length > 0 && (
+                <div className="editorial-preview">
+                  <div className="panel-subtitle">{t.customParsedCount(parsedText.length)}</div>
+                  <div className="editorial-list">
+                    {parsedText.slice(0, 3).map((item) => (
+                      <div key={item.id} className="editorial-preview-row">
+                        <span className="editorial-preview-text">{item.text}</span>
+                        <span className="editorial-preview-kana">{item.kana}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="epub-panel">
+              {continuing && savedBook && (
+                <div className="epub-continue" data-epub-continue="true">
+                  <div className="epub-continue-main">
+                    <span className="epub-filename">{savedBook.title}</span>
+                    <span className="panel-subtitle">
+                      {savedBook.order === 'sequential'
+                        ? isEn
+                          ? `Sentence ${savedBook.position + 1} of ${savedBook.total} · picks up where you stopped`
+                          : `${savedBook.total}文中 ${savedBook.position + 1}文目から再開`
+                        : isEn
+                          ? `${savedBook.total} sentences · shuffled`
+                          : `全${savedBook.total}文・ランダム`}
+                    </span>
+                    {savedBook.order === 'sequential' && (
+                      <div className="epub-progress" aria-hidden="true">
+                        <div
+                          className="epub-progress-fill"
+                          style={{ width: `${(savedBook.position / Math.max(1, savedBook.total)) * 100}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="epub-params epub-continue-settings">{renderDrawControls()}</div>
+                  <div className="stage-action-buttons epub-continue-actions">
+                    {confirmDelete ? (
+                      <>
+                        <button
+                          type="button"
+                          className="quiet-action quiet-danger"
+                          onClick={() => {
+                            setConfirmDelete(false);
+                            onDeleteBook();
+                          }}
+                          data-epub-delete-confirm="true"
+                        >
+                          {isEn ? 'Yes, remove' : '削除する'}
+                        </button>
+                        <button type="button" className="quiet-action" onClick={() => setConfirmDelete(false)}>
+                          {isEn ? 'Keep' : 'やめる'}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="quiet-action"
+                        onClick={() => setConfirmDelete(true)}
+                        title={isEn ? 'Delete this book and your progress' : 'この本と進行状況を削除'}
+                        data-epub-delete="true"
+                      >
+                        {isEn ? 'Remove' : '削除'}
+                      </button>
+                    )}
+                    {savedBook.order === 'sequential' && savedBook.position > 0 && (
+                      <button
+                        type="button"
+                        className="quiet-action"
+                        onClick={() => onContinueBook(true, drawSettings)}
+                      >
+                        {isEn ? 'Start over' : '最初から'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="editorial-btn-primary"
+                      onClick={() => onContinueBook(false, drawSettings)}
+                      data-epub-continue-btn="true"
+                    >
+                      {isEn ? 'Continue' : '続きから'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {continuing && (
+                <div className="epub-or-divider" aria-hidden="true">
+                  <span>{isEn ? 'or import a different book' : 'または別の本をインポート'}</span>
+                </div>
+              )}
+
+              <div
+                className={`epub-dropzone ${isDragging ? 'is-dragging' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  handleFilePicked(e.dataTransfer.files?.[0]);
+                }}
+                data-epub-dropzone="true"
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".epub"
+                  className="sr-only"
+                  data-epub-input="true"
+                  onChange={(e) => {
+                    handleFilePicked(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <svg className="epub-dropzone-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                </svg>
+                {selectedFile ? (
+                  <div className="epub-dropzone-file">
+                    <span className="epub-filename">{selectedFile.name}</span>
+                    <span className="panel-subtitle">
+                      {isEn ? 'Click or drop another .epub to replace' : 'クリックまたはドロップで別ファイルに変更'}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="epub-dropzone-empty">
+                    <span>
+                      {isEn
+                        ? 'Drop a Japanese .epub file here, or click to browse'
+                        : '日本語の .epub ファイルをここにドロップ、またはクリックして選択'}
+                    </span>
+                    <span className="panel-subtitle">
+                      {isEn
+                        ? 'Processed 100% locally in your browser'
+                        : 'ブラウザ内で完結処理（外部送信なし）'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="epub-params">
+                {!continuing && renderDrawControls()}
+                <div className="epub-param-row">
+                  <span className="popover-label">{isEn ? 'Length (chars)' : '文字数'}</span>
+                  <div className="epub-len-inputs">
+                    <input
+                      type="number"
+                      min={8}
+                      max={120}
+                      className="epub-num-input"
+                      value={epubOptions.minLength}
+                      onChange={(e) =>
+                        setEpubOptions((o) => ({
+                          ...o,
+                          minLength: Math.max(8, Number(e.target.value) || 15),
+                        }))
+                      }
+                      aria-label="Min length"
+                    />
+                    <span className="meta-sep">–</span>
+                    <input
+                      type="number"
+                      min={15}
+                      max={150}
+                      className="epub-num-input"
+                      value={epubOptions.maxLength}
+                      onChange={(e) =>
+                        setEpubOptions((o) => ({
+                          ...o,
+                          maxLength: Math.max(o.minLength + 5, Number(e.target.value) || 75),
+                        }))
+                      }
+                      aria-label="Max length"
+                    />
+                  </div>
+                </div>
+
+                <div className="epub-param-row">
+                  <span className="popover-label">{isEn ? 'Skip ateji' : '当て字を除外'}</span>
+                  <div
+                    className="popover-segments popover-segments-binary"
+                    role="group"
+                    aria-label={isEn ? 'Skip ateji' : '当て字を除外'}
+                  >
+                    <button
+                      type="button"
+                      className={`popover-seg ${!epubOptions.skipAteji ? 'active' : ''}`}
+                      onClick={() => setEpubOptions((o) => ({ ...o, skipAteji: false }))}
+                      aria-pressed={!epubOptions.skipAteji}
+                    >
+                      {t.stateOff}
+                    </button>
+                    <button
+                      type="button"
+                      className={`popover-seg ${epubOptions.skipAteji ? 'active' : ''}`}
+                      onClick={() => setEpubOptions((o) => ({ ...o, skipAteji: true }))}
+                      aria-pressed={epubOptions.skipAteji}
+                    >
+                      {t.stateOn}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {stageLabel && (
+                <div className="epub-status" role="status">
+                  {stageLabel}
+                </div>
+              )}
+
+              {epubError && (
+                <div className="epub-error" role="alert">
+                  {epubError}
+                </div>
+              )}
+
+              {epubResult && (
+                <div className="editorial-preview">
+                  <div className="panel-subtitle">
+                    {isEn
+                      ? `“${epubResult.title}” · ${bookTotal} typeable sentences · ${
+                          epubOptions.order === 'sequential'
+                            ? 'read in order, remembers your place'
+                            : 'a fresh random set each session'
+                        }`
+                      : `『${epubResult.title}』 · タイプ可能な文 ${bookTotal}文 · ${
+                          epubOptions.order === 'sequential' ? '先頭から順に（続きを記憶）' : '毎回ランダムに出題'
+                        }`}
+                  </div>
+                  <div className="editorial-list">
+                    {epubResult.sentences.slice(0, 3).map((item) => (
+                      <div key={item.id} className="editorial-preview-row">
+                        <span className="editorial-preview-text">{item.text}</span>
+                        <span className="editorial-preview-kana">{item.kana}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="custom-mix-row">
+            <div className="custom-mix-copy">
+              <span className="popover-label">
+                {isEn ? 'Include in practice' : '通常モードに混ぜる'}
+              </span>
+              <span className="custom-mix-hint">
+                {isEn
+                  ? 'Blend your custom / EPUB lines into Mixed and matching categories'
+                  : 'カスタム・EPUBの文を「ミックス」や該当レベル帯にも混ぜて出題'}
+              </span>
+            </div>
+            <div
+              className="popover-segments popover-segments-binary"
+              role="group"
+              aria-label={isEn ? 'Include in practice' : '通常モードに混ぜる'}
+            >
+              <button
+                type="button"
+                className={`popover-seg ${!mixCustomIntoAll ? 'active' : ''}`}
+                onClick={() => onToggleMixCustom(false)}
+                aria-pressed={!mixCustomIntoAll}
+              >
+                {t.stateOff}
+              </button>
+              <button
+                type="button"
+                className={`popover-seg ${mixCustomIntoAll ? 'active' : ''}`}
+                onClick={() => onToggleMixCustom(true)}
+                aria-pressed={mixCustomIntoAll}
+              >
+                {t.stateOn}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          {tab === 'text' ? (
+            <button
+              type="button"
+              className="quiet-action"
+              onClick={() => setRawText(SAMPLE_CUSTOM_TEXT)}
+            >
+              {t.customInsertSample}
+            </button>
+          ) : (
+            <span className="panel-subtitle">
+              {epubResult ? `${epubResult.chaptersScanned} ch` : ''}
+            </span>
+          )}
+
+          <div className="stage-action-buttons">
+            <button type="button" className="quiet-action" onClick={onClose}>
+              {t.customCancel}
+            </button>
+            {!(tab === 'epub' && continuing) && (
+              <button
+                type="button"
+                className="editorial-btn-primary"
+                disabled={activeCount === 0 || Boolean(stageLabel)}
+                onClick={handleStart}
+                data-custom-start="true"
+              >
+                {t.customStart(activeCount)}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

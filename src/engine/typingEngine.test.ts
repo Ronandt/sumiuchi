@@ -1,0 +1,647 @@
+import { describe, expect, it } from 'vitest';
+import type { EngineState, SentenceItem } from '../types';
+import {
+  clearPendingRomaji,
+  computeRemainingRomajiHint,
+  createEngineState,
+  normalizeKana,
+  processImeInput,
+  processKeystroke,
+} from './typingEngine';
+
+function makeSentence(kana: string, text = kana): SentenceItem {
+  return {
+    id: 'test-1',
+    category: 'everyday',
+    text,
+    kana,
+    difficulty: 2,
+  };
+}
+
+function typeString(
+  initialState: EngineState,
+  input: string,
+): { state: EngineState; allAccepted: boolean; completedAtEnd: boolean } {
+  let state = initialState;
+  let allAccepted = true;
+  let completedAtEnd = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const res = processKeystroke(state, input[i]);
+    if (!res.accepted) {
+      allAccepted = false;
+    }
+    state = res.state;
+    completedAtEnd = res.completedSentence;
+  }
+
+  return { state, allAccepted, completedAtEnd };
+}
+
+describe('normalizeKana', () => {
+  it('converts katakana to hiragana while preserving ー', () => {
+    expect(normalizeKana('コーヒーとカレー', false)).toBe('こーひーとかれー');
+    expect(normalizeKana('ヴァイオリン', false)).toBe('ゔぁいおりん');
+    expect(normalizeKana('パーティー', false)).toBe('ぱーてぃー');
+  });
+
+  it('keeps punctuation when includePunctuation is true and strips it when false', () => {
+    const raw = '「こんにちは、せかい！」きょうは、はれ。・テスト？';
+    //・ is display-only (never typed), stripped even with punctuation on
+    expect(normalizeKana(raw, true)).toBe('「こんにちは、せかい！」きょうは、はれ。てすと？');
+    expect(normalizeKana(raw, false)).toBe('こんにちはせかいきょうははれてすと');
+  });
+
+  it('strips spaces including full-width spaces regardless of includePunctuation', () => {
+    expect(normalizeKana('おはよう　ございます ', false)).toBe('おはようございます');
+    expect(normalizeKana('としょかん　せいじゃく　かいこう　よいん', true)).toBe(
+      'としょかんせいじゃくかいこうよいん',
+    );
+    expect(normalizeKana('としょかん せいじゃく かいこう よいん', true)).toBe(
+      'としょかんせいじゃくかいこうよいん',
+    );
+  });
+});
+
+describe('romaji input variants (Hepburn, Kunrei-shiki, Nihon-shiki, extended)', () => {
+  const variantCases: Array<[string, string[]]> = [
+    ['し', ['shi', 'si', 'ci']],
+    ['ち', ['chi', 'ti']],
+    ['つ', ['tsu', 'tu']],
+    ['ふ', ['fu', 'hu']],
+    ['じ', ['ji', 'zi']],
+    ['しゃ', ['sha', 'sya']],
+    ['しゅ', ['shu', 'syu']],
+    ['しょ', ['sho', 'syo']],
+    ['ちゃ', ['cha', 'tya', 'cya']],
+    ['ちゅ', ['chu', 'tyu', 'cyu']],
+    ['ちょ', ['cho', 'tyo', 'cyo']],
+    ['じゃ', ['ja', 'zya', 'jya']],
+    ['じゅ', ['ju', 'zyu', 'jyu']],
+    ['じょ', ['jo', 'zyo', 'jyo']],
+    ['ふぁ', ['fa', 'fwa', 'fuxa', 'hula']],
+    ['ふぃ', ['fi', 'fwi', 'fyi']],
+    ['ふぇ', ['fe', 'fwe', 'fye']],
+    ['ふぉ', ['fo', 'fwo']],
+    ['てぃ', ['thi', 'texi', 'teli']],
+    ['でぃ', ['dhi', 'dexi', 'deli']],
+    ['ゔぁ', ['va', 'vuxa', 'vula']],
+    ['ゔぃ', ['vi', 'vyi']],
+    ['ゔ', ['vu']],
+    ['ゔぇ', ['ve', 'vye']],
+    ['ゔぉ', ['vo']],
+    ['ぁ', ['xa', 'la']],
+    ['ぃ', ['xi', 'li']],
+    ['ぅ', ['xu', 'lu']],
+    ['ぇ', ['xe', 'le']],
+    ['ぉ', ['xo', 'lo']],
+    ['ゃ', ['xya', 'lya']],
+    ['ゅ', ['xyu', 'lyu']],
+    ['ょ', ['xyo', 'lyo']],
+  ];
+
+  for (const [kana, variants] of variantCases) {
+    it(`accepts all variants for ${kana}: ${variants.join(', ')}`, () => {
+      for (const variant of variants) {
+        const init = createEngineState(makeSentence(kana), false);
+        const { state, allAccepted, completedAtEnd } = typeString(init, variant);
+        expect(allAccepted, `variant "${variant}" for ${kana}`).toBe(true);
+        expect(completedAtEnd, `completion for "${variant}"`).toBe(true);
+        expect(state.isComplete).toBe(true);
+        expect(state.completedRomaji).toBe(variant);
+        expect(state.mistypes).toBe(0);
+      }
+    });
+  }
+});
+
+describe('sokuon (っ) handling', () => {
+  it('handles consonant doubling and explicit small tsu for きって', () => {
+    for (const input of ['kitte', 'kixtute', 'kiltute', 'kixtsute', 'kiltsute']) {
+      const init = createEngineState(makeSentence('きって'), false);
+      const { state, allAccepted, completedAtEnd } = typeString(init, input);
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+      expect(state.completedRomaji).toBe(input);
+    }
+  });
+
+  it('handles ざっし with both zasshi and zassi', () => {
+    for (const input of ['zasshi', 'zassi', 'zaxtsushi', 'zaltusi']) {
+      const init = createEngineState(makeSentence('ざっし'), false);
+      const { state, allAccepted, completedAtEnd } = typeString(init, input);
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+      expect(state.isComplete).toBe(true);
+    }
+  });
+
+  it('handles まっちゃ with matcha, maccha, mattya, maccya, and explicit xtu', () => {
+    for (const input of ['matcha', 'maccha', 'mattya', 'maccya', 'maxtucha', 'maltutya']) {
+      const init = createEngineState(makeSentence('まっちゃ'), false);
+      const { state, allAccepted, completedAtEnd } = typeString(init, input);
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+      expect(state.isComplete).toBe(true);
+    }
+  });
+
+  it('handles trailing っ via explicit xtu/ltu/xtsu/ltsu', () => {
+    for (const input of ['axtu', 'altu', 'axtsu', 'altsu']) {
+      const init = createEngineState(makeSentence('あっ'), false);
+      const { state, allAccepted, completedAtEnd } = typeString(init, input);
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+      expect(state.isComplete).toBe(true);
+    }
+  });
+});
+
+describe('moraic n (ん) handling', () => {
+  it('accepts kanji, kanzi, kannji, kannzi, kan\'ji, kaxnji for かんじ', () => {
+    for (const input of ['kanji', 'kanzi', 'kannji', 'kannzi', "kan'ji", 'kaxnji']) {
+      const init = createEngineState(makeSentence('かんじ'), false);
+      const { state, allAccepted, completedAtEnd } = typeString(init, input);
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+      expect(state.isComplete).toBe(true);
+    }
+  });
+
+  it('requires nn / n\' / xn before vowels (かんい)', () => {
+    // reject single 'n' followed by 'i'
+    let state = createEngineState(makeSentence('かんい'), false);
+    state = typeString(state, 'kan').state;
+    const rejected = processKeystroke(state, 'i');
+    expect(rejected.accepted).toBe(false);
+    expect(rejected.state.mistypes).toBe(1);
+
+    for (const input of ['kanni', "kan'i", 'kaxni']) {
+      const init = createEngineState(makeSentence('かんい'), false);
+      const { state: done, allAccepted, completedAtEnd } = typeString(init, input);
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+      expect(done.isComplete).toBe(true);
+    }
+  });
+
+  it('requires nn / n\' / xn before n-row (こんな) and y-row (こんや)', () => {
+    // こんな: k + o + n + a should reject 'a' after single 'n'
+    let s1 = typeString(createEngineState(makeSentence('こんな'), false), 'kon').state;
+    expect(processKeystroke(s1, 'a').accepted).toBe(false);
+
+    for (const input of ['konnna', "kon'na", 'koxnna']) {
+      const { allAccepted, completedAtEnd } = typeString(
+        createEngineState(makeSentence('こんな'), false),
+        input,
+      );
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+    }
+
+    // こんや: single 'n' followed by 'y' must be rejected
+    let s2 = typeString(createEngineState(makeSentence('こんや'), false), 'kon').state;
+    expect(processKeystroke(s2, 'y').accepted).toBe(false);
+
+    for (const input of ['konnya', "kon'ya", 'koxnya']) {
+      const { allAccepted, completedAtEnd } = typeString(
+        createEngineState(makeSentence('こんや'), false),
+        input,
+      );
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+    }
+  });
+
+  it('requires nn / n\' / xn at end of sentence (にほん)', () => {
+    const singleN = typeString(createEngineState(makeSentence('にほん'), false), 'nihon');
+    expect(singleN.allAccepted).toBe(true);
+    expect(singleN.state.isComplete).toBe(false);
+    expect(singleN.state.pendingRomaji).toBe('n');
+
+    for (const input of ['nihonn', "nihon'", 'nihoxn']) {
+      const { state, allAccepted, completedAtEnd } = typeString(
+        createEngineState(makeSentence('にほん'), false),
+        input,
+      );
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+      expect(state.isComplete).toBe(true);
+    }
+  });
+});
+
+describe('long vowel mark (ー) and punctuation', () => {
+  it('maps ー to - and handles katakana input', () => {
+    const init = createEngineState(makeSentence('コンピューター'), false);
+    const { state, allAccepted, completedAtEnd } = typeString(init, 'konpyu-ta-');
+    expect(allAccepted).toBe(true);
+    expect(completedAtEnd).toBe(true);
+    expect(state.isComplete).toBe(true);
+  });
+
+  it('maps Japanese punctuation when includePunctuation is true (・ is skipped, not typed)', () => {
+    const sentence = makeSentence('「あ、い。」う！え？お・か');
+    const init = createEngineState(sentence, true);
+    const { state, allAccepted, completedAtEnd } = typeString(init, '[a,i.]u!e?oka');
+    expect(allAccepted).toBe(true);
+    expect(completedAtEnd).toBe(true);
+    expect(state.isComplete).toBe(true);
+  });
+
+  it('strips Japanese punctuation when includePunctuation is false', () => {
+    const sentence = makeSentence('「あ、い。」う！え？お・か');
+    const init = createEngineState(sentence, false);
+    const { state, allAccepted, completedAtEnd } = typeString(init, 'aiueoka');
+    expect(allAccepted).toBe(true);
+    expect(completedAtEnd).toBe(true);
+    expect(state.isComplete).toBe(true);
+  });
+});
+
+describe('dynamic remainingRomajiHint', () => {
+  it('adapts smoothly as user types Hepburn or Kunrei variants', () => {
+    let state = createEngineState(makeSentence('しゃしん'), false);
+    expect(state.remainingRomajiHint).toBe('shashinn');
+
+    state = processKeystroke(state, 's').state;
+    expect(state.pendingRomaji).toBe('s');
+    expect(state.remainingRomajiHint).toBe('hashinn');
+
+    // switch to kunrei 'y' -> 'sy'
+    state = processKeystroke(state, 'y').state;
+    expect(state.pendingRomaji).toBe('sy');
+    expect(state.remainingRomajiHint).toBe('ashinn');
+
+    state = processKeystroke(state, 'a').state;
+    expect(state.pendingRomaji).toBe('');
+    expect(state.remainingRomajiHint).toBe('shinn');
+
+    state = processKeystroke(state, 's').state;
+    expect(state.remainingRomajiHint).toBe('hinn');
+
+    // complete し with kunrei 'i'
+    state = processKeystroke(state, 'i').state;
+    expect(state.remainingRomajiHint).toBe('nn');
+
+    state = processKeystroke(state, 'n').state;
+    expect(state.remainingRomajiHint).toBe('n');
+
+    state = processKeystroke(state, 'n').state;
+    expect(state.remainingRomajiHint).toBe('');
+    expect(state.isComplete).toBe(true);
+  });
+
+  it('adapts hint for sokuon when choosing maccha vs matcha', () => {
+    let state = createEngineState(makeSentence('まっちゃ'), false);
+    expect(state.remainingRomajiHint).toBe('matcha');
+
+    state = typeString(state, 'ma').state;
+    expect(state.remainingRomajiHint).toBe('tcha');
+
+    // User types 'c' for maccha
+    state = processKeystroke(state, 'c').state;
+    expect(state.remainingRomajiHint).toBe('cha');
+
+    state = processKeystroke(state, 'c').state;
+    expect(state.remainingRomajiHint).toBe('ha');
+  });
+
+  it('shows concise single-n hint for かんじ and nn hint for かんい', () => {
+    expect(computeRemainingRomajiHint('かんじ', 0, '')).toBe('kanji');
+    expect(computeRemainingRomajiHint('かんじ', 1, 'n')).toBe('ji');
+    expect(computeRemainingRomajiHint('かんい', 0, '')).toBe('kanni');
+    expect(computeRemainingRomajiHint('かんい', 1, 'n')).toBe('ni');
+  });
+});
+
+describe('mistypes, streaks, non-printable keys, and full sentences', () => {
+  it('tracks mistypes, lastMistypedKey, resets streak, records mistypedKana, and preserves maxStreak', () => {
+    let state = createEngineState(makeSentence('さくら'), false);
+    expect(state.lastMistypedKey).toBeNull();
+    state = typeString(state, 'sak').state;
+    expect(state.correctKeystrokes).toBe(3);
+    expect(state.streak).toBe(3);
+    expect(state.maxStreak).toBe(3);
+    expect(state.lastMistypedKey).toBeNull();
+
+    const err = processKeystroke(state, 'z');
+    expect(err.accepted).toBe(false);
+    expect(err.completedSentence).toBe(false);
+    expect(err.state.mistypes).toBe(1);
+    expect(err.state.streak).toBe(0);
+    expect(err.state.maxStreak).toBe(3);
+    expect(err.state.mistypedKana['く']).toBe(1);
+    expect(err.state.lastErrorAt).not.toBeNull();
+    expect(err.state.lastMistypedKey).toBe('z');
+
+    // Next accepted keystroke clears lastMistypedKey
+    const recovered = processKeystroke(err.state, 'u');
+    expect(recovered.accepted).toBe(true);
+    expect(recovered.state.lastMistypedKey).toBeNull();
+
+    // Finish remaining keys
+    const done = typeString(recovered.state, 'ra');
+    expect(done.allAccepted).toBe(true);
+    expect(done.completedAtEnd).toBe(true);
+    expect(done.state.correctKeystrokes).toBe(6);
+    expect(done.state.streak).toBe(3);
+    expect(done.state.maxStreak).toBe(3);
+    expect(done.state.mistypes).toBe(1);
+    expect(done.state.lastMistypedKey).toBeNull();
+  });
+
+  it('ignores non-printable modifier keys without counting mistypes', () => {
+    const init = createEngineState(makeSentence('あ'), false);
+    for (const key of ['Shift', 'Control', 'Alt', 'Meta', 'Backspace', 'Enter', 'Escape']) {
+      const res = processKeystroke(init, key);
+      expect(res.accepted).toBe(false);
+      expect(res.state.mistypes).toBe(0);
+      expect(res.state).toBe(init);
+    }
+  });
+
+  it('normalizes uppercase letters and ignores keys after completion', () => {
+    const init = createEngineState(makeSentence('あい'), false);
+    const { state, allAccepted, completedAtEnd } = typeString(init, 'AI');
+    expect(allAccepted).toBe(true);
+    expect(completedAtEnd).toBe(true);
+    expect(state.isComplete).toBe(true);
+
+    const after = processKeystroke(state, 'a');
+    expect(after.accepted).toBe(false);
+    expect(after.completedSentence).toBe(false);
+    expect(after.state.mistypes).toBe(0);
+  });
+
+  it('completes a realistic full Japanese sentence with mixed features', () => {
+    const sentence = makeSentence(
+      'きょうは、コーヒーをのみながら、まっちゃケーキをたべた。',
+      '今日は、コーヒーを飲みながら、抹茶ケーキを食べた。',
+    );
+    const init = createEngineState(sentence, true);
+    const { state, allAccepted, completedAtEnd } = typeString(
+      init,
+      'kyouha,ko-hi-wonominagara,matchake-kiwotabeta.',
+    );
+    expect(allAccepted).toBe(true);
+    expect(completedAtEnd).toBe(true);
+    expect(state.isComplete).toBe(true);
+    expect(state.mistypes).toBe(0);
+  });
+});
+
+describe('digram un-strandability (all DIGRAM_KANA_ROMAJI) and clearPendingRomaji', () => {
+  it('handles ブティック (ぶてぃっく) with buthikku, butelikku, butexikku, and Backspace recovery', () => {
+    for (const input of ['buthikku', 'butelikku', 'butexikku', 'butelyikku', 'butexyikku']) {
+      const init = createEngineState(makeSentence('ぶてぃっく', 'ブティック'), false);
+      const { state, allAccepted, completedAtEnd } = typeString(init, input);
+      expect(allAccepted, input).toBe(true);
+      expect(completedAtEnd, input).toBe(true);
+      expect(state.isComplete, input).toBe(true);
+      expect(state.completedRomaji, input).toBe(input);
+    }
+
+    // typing 'bute' must keep kanaIndex on てぃ (1) with pendingRomaji = 'te', never stranding on ぃ (2)
+    const afterBute = typeString(createEngineState(makeSentence('ぶてぃっく', 'ブティック'), false), 'bute');
+    expect(afterBute.allAccepted).toBe(true);
+    expect(afterBute.state.kanaIndex).toBe(1);
+    expect(afterBute.state.pendingRomaji).toBe('te');
+    expect(afterBute.state.remainingRomajiHint).toBe('xikku');
+
+    // backspace clears 'te' cleanly so 'thikku' completes ブティック
+    const cleared = clearPendingRomaji(afterBute.state);
+    expect(cleared.kanaIndex).toBe(1);
+    expect(cleared.pendingRomaji).toBe('');
+    expect(cleared.remainingRomajiHint).toBe('thikku');
+    expect(cleared.mistypes).toBe(0);
+
+    const recovered = typeString(cleared, 'thikku');
+    expect(recovered.allAccepted).toBe(true);
+    expect(recovered.completedAtEnd).toBe(true);
+    expect(recovered.state.isComplete).toBe(true);
+  });
+
+  it('never strands on standalone ょ when typing ki on きょうもん (経文)', () => {
+    const init = createEngineState(makeSentence('きょうもん', '経文'), false);
+    const afterKi = typeString(init, 'ki');
+    expect(afterKi.allAccepted).toBe(true);
+    // kanaIndex stays at 0 (きょ), not 1 (ょ)
+    expect(afterKi.state.kanaIndex).toBe(0);
+    expect(afterKi.state.pendingRomaji).toBe('ki');
+
+    // can finish via split form 'xyoumonn' or 'lyoumonn'
+    expect(typeString(afterKi.state, 'xyoumonn').completedAtEnd).toBe(true);
+    expect(typeString(afterKi.state, 'lyoumonn').completedAtEnd).toBe(true);
+
+    // or backspace and type shorthand 'kyoumonn'
+    const cleared = clearPendingRomaji(afterKi.state);
+    expect(cleared.kanaIndex).toBe(0);
+    expect(cleared.pendingRomaji).toBe('');
+    expect(typeString(cleared, 'kyoumonn').completedAtEnd).toBe(true);
+  });
+
+  it('never commits first kana early on extended katakana digrams (ふぁ, ゔぁ, うぃ, ちぇ, まっちゃ)', () => {
+    const cases: Array<[string, string, string]> = [
+      ['ふぁ', 'fu', 'xa'],
+      ['ふぁ', 'hu', 'la'],
+      ['ゔぁ', 'vu', 'xa'],
+      ['うぃ', 'u', 'li'],
+      ['ちぇ', 'chi', 'xe'],
+      ['でぃ', 'de', 'li'],
+      ['とぅ', 'to', 'xu'],
+      ['くぁ', 'ku', 'la'],
+    ];
+    for (const [kana, prefix, suffix] of cases) {
+      const mid = typeString(createEngineState(makeSentence(kana), false), prefix);
+      expect(mid.allAccepted, `${kana} prefix ${prefix}`).toBe(true);
+      expect(mid.state.kanaIndex, `${kana} must stay at 0 after ${prefix}`).toBe(0);
+      expect(mid.state.pendingRomaji, `${kana} pending ${prefix}`).toBe(prefix);
+      const done = typeString(mid.state, suffix);
+      expect(done.allAccepted, `${kana} suffix ${suffix}`).toBe(true);
+      expect(done.completedAtEnd, `${kana} complete`).toBe(true);
+    }
+
+    // まっちゃ: 'matti' stays at kanaIndex 2 (ちゃ) with pending 'ti', never stranding on ゃ (3)
+    const matti = typeString(createEngineState(makeSentence('まっちゃ'), false), 'matti');
+    expect(matti.allAccepted).toBe(true);
+    expect(matti.state.kanaIndex).toBe(2);
+    expect(matti.state.pendingRomaji).toBe('ti');
+    expect(typeString(matti.state, 'xya').completedAtEnd).toBe(true);
+  });
+
+  it('clearPendingRomaji resets pending prefix and recalculates hint without counting a mistype', () => {
+    const init = createEngineState(makeSentence('しゃしん'), false);
+    expect(clearPendingRomaji(init)).toBe(init);
+
+    let state = typeString(init, 'sy').state;
+    expect(state.pendingRomaji).toBe('sy');
+    expect(state.remainingRomajiHint).toBe('ashinn');
+
+    state = processKeystroke(state, 'z').state;
+    expect(state.mistypes).toBe(1);
+    expect(state.lastMistypedKey).toBe('z');
+
+    const cleared = clearPendingRomaji(state);
+    expect(cleared.pendingRomaji).toBe('');
+    expect(cleared.lastMistypedKey).toBeNull();
+    expect(cleared.remainingRomajiHint).toBe('shashinn');
+    expect(cleared.mistypes).toBe(1); // unchanged
+    expect(cleared.kanaIndex).toBe(0);
+
+    // can now cleanly type hepburn 'sha'
+    const done = typeString(cleared, 'shashinn');
+    expect(done.allAccepted).toBe(true);
+    expect(done.completedAtEnd).toBe(true);
+  });
+
+  it('types space-separated word assortments continuously without Spacebar (punct ON & OFF)', () => {
+    const sentence: SentenceItem = {
+      id: 'words-test-1',
+      category: 'words',
+      text: '図書館　静寂　邂逅　余韻',
+      kana: 'としょかん　せいじゃく　かいこう　よいん',
+      difficulty: 4,
+    };
+
+    for (const includePunctuation of [true, false]) {
+      const init = createEngineState(sentence, includePunctuation);
+      expect(init.normalizedKana).toBe('としょかんせいじゃくかいこうよいん');
+      const { state, allAccepted, completedAtEnd } = typeString(
+        init,
+        'toshokanseijakukaikouyoinn',
+      );
+      expect(allAccepted, `punct=${includePunctuation}`).toBe(true);
+      expect(completedAtEnd, `punct=${includePunctuation}`).toBe(true);
+      expect(state.isComplete).toBe(true);
+      expect(state.mistypes).toBe(0);
+    }
+  });
+});
+
+describe('processImeInput (Smart Japanese IME mode)', () => {
+  const penSentence = makeSentence(
+    'いんくのにじんだまんねんひつで',
+    'インクの滲んだ万年筆で',
+  );
+
+  it('accepts Kanji commits (万年筆) and credits canonical romaji keystrokes', () => {
+    let state = createEngineState(penSentence, false);
+    // Advance to 万年筆 (kanaIndex 8)
+    const prefix = processImeInput(state, 'インクの滲んだ', false);
+    expect(prefix.acceptedChars).toBe(7);
+    expect(prefix.mistypedChars).toBe(0);
+    expect(prefix.state.kanaIndex).toBe(8);
+
+    const pen = processImeInput(prefix.state, '万年筆', false);
+    expect(pen.acceptedChars).toBe(3);
+    expect(pen.mistypedChars).toBe(0);
+    expect(pen.completedSentence).toBe(false);
+    expect(pen.state.kanaIndex).toBe(14);
+    // まんねんひつ -> mannnenn hitsu, verify romaji credit > 0 and streak matches
+    expect(pen.state.correctKeystrokes).toBe(pen.state.completedRomaji.length);
+    expect(pen.state.streak).toBe(pen.state.correctKeystrokes);
+    expect(pen.state.pendingRomaji).toBe('');
+
+    const end = processImeInput(pen.state, 'で', false);
+    expect(end.acceptedChars).toBe(1);
+    expect(end.completedSentence).toBe(true);
+    expect(end.state.isComplete).toBe(true);
+  });
+
+  it('accepts Hiragana commits (まんねんひつ) for Kanji targets', () => {
+    let state = createEngineState(penSentence, false);
+    state = processImeInput(state, 'いんくのにじんだ', false).state;
+    expect(state.kanaIndex).toBe(8);
+
+    const pen = processImeInput(state, 'まんねんひつ', false);
+    expect(pen.acceptedChars).toBe(6);
+    expect(pen.mistypedChars).toBe(0);
+    expect(pen.state.kanaIndex).toBe(14);
+
+    const done = processImeInput(pen.state, 'で', false);
+    expect(done.completedSentence).toBe(true);
+    expect(done.state.isComplete).toBe(true);
+  });
+
+  it('accepts mixed Kanji + Kana + Katakana phrases in a single commit', () => {
+    const init = createEngineState(penSentence, false);
+    const res = processImeInput(init, 'インクの滲んだ万年筆で', false);
+    expect(res.acceptedChars).toBe(11);
+    expect(res.mistypedChars).toBe(0);
+    expect(res.completedSentence).toBe(true);
+    expect(res.state.isComplete).toBe(true);
+    expect(res.state.mistypes).toBe(0);
+  });
+
+  it('accepts single-kana commits (JIS Kana / flick style)', () => {
+    let state = createEngineState(makeSentence('さくら', '桜'), false);
+    for (const ch of ['さ', 'く', 'ら']) {
+      const res = processImeInput(state, ch, false);
+      expect(res.acceptedChars).toBe(1);
+      expect(res.mistypedChars).toBe(0);
+      state = res.state;
+    }
+    expect(state.isComplete).toBe(true);
+    expect(state.correctKeystrokes).toBe(6); // sa(2) + ku(2) + ra(2)
+  });
+
+  it('records mistypes on wrong homophone (今日門 on 経文) without stranding', () => {
+    const init = createEngineState(makeSentence('きょうもん', '経文'), false);
+    const wrong = processImeInput(init, '今日門', false);
+    expect(wrong.acceptedChars).toBe(0);
+    expect(wrong.mistypedChars).toBe(3);
+    expect(wrong.completedSentence).toBe(false);
+    expect(wrong.state.kanaIndex).toBe(0);
+    expect(wrong.state.mistypes).toBe(3);
+    expect(wrong.state.streak).toBe(0);
+    expect(wrong.state.lastErrorAt).not.toBeNull();
+    expect(wrong.state.lastMistypedKey).toBe('門');
+    expect(wrong.state.mistypedKana['きょ']).toBe(3);
+
+    // Recover with correct Kanji commit
+    const recovered = processImeInput(wrong.state, '経文', false);
+    expect(recovered.acceptedChars).toBe(2);
+    expect(recovered.mistypedChars).toBe(0);
+    expect(recovered.completedSentence).toBe(true);
+    expect(recovered.state.isComplete).toBe(true);
+    expect(recovered.state.lastMistypedKey).toBeNull();
+  });
+
+  it('handles punctuation ON vs OFF cleanly', () => {
+    const sent = makeSentence('こんにちは、せかい。', '今日は、世界。');
+
+    // punctuation off skips 、 and 。; punctuation on requires them
+    const offInit = createEngineState(sent, false);
+    const offRes = processImeInput(offInit, '今日は、世界。', false);
+    expect(offRes.completedSentence).toBe(true);
+    expect(offRes.mistypedChars).toBe(0);
+
+    // punctuation on requires 、 and 。 to match normalizedKana
+    const onInit = createEngineState(sent, true);
+    const onPartial = processImeInput(onInit, '今日は世界', true);
+    // '今日は' matches (5 kana), then '世' fails because normalizedKana[5] is '、'
+    expect(onPartial.state.kanaIndex).toBe(5);
+    expect(onPartial.mistypedChars).toBeGreaterThan(0);
+
+    const onFull = processImeInput(onInit, '今日は、世界。', true);
+    expect(onFull.completedSentence).toBe(true);
+    expect(onFull.mistypedChars).toBe(0);
+  });
+
+  it('handles Words mode spaces cleanly in IME commits', () => {
+    const wordsSent: SentenceItem = {
+      id: 'words-ime-1',
+      category: 'words',
+      text: '図書館　静寂　邂逅',
+      kana: 'としょかん　せいじゃく　かいこう',
+      difficulty: 4,
+    };
+    const init = createEngineState(wordsSent, true);
+    const res = processImeInput(init, '図書館 静寂　邂逅', true);
+    expect(res.completedSentence).toBe(true);
+    expect(res.mistypedChars).toBe(0);
+    expect(res.state.isComplete).toBe(true);
+  });
+});

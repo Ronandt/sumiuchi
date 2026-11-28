@@ -1,0 +1,300 @@
+import type { CategoryId, RunResult, SessionMode, UserSettings } from '../types';
+import { DEFAULT_FURIGANA, normalizeFurigana } from '../engine/furigana';
+
+const SETTINGS_KEY = 'sumiuchi_settings_v1';
+const HISTORY_KEY = 'sumiuchi_history_v1';
+const BESTS_KEY = 'sumiuchi_bests_v1';
+const CUSTOM_TEXT_KEY = 'sumiuchi_custom_text_v1';
+const ONBOARDED_KEY = 'sumiuchi_onboarded_v1';
+const SESSION_KEY = 'sumiuchi_session_v1';
+
+const MAX_HISTORY = 20;
+
+export interface PersonalBest {
+  kpm: number;
+  wpm: number;
+  accuracy: number;
+  timestamp: number;
+}
+
+export type PersonalBestsMap = Record<string, PersonalBest>;
+
+export function detectDefaultLanguage(): 'ja' | 'en' {
+  if (typeof navigator === 'undefined') return 'ja';
+  const lang = (navigator.languages?.[0] ?? navigator.language ?? '').toLowerCase();
+  return lang.startsWith('ja') ? 'ja' : 'en';
+}
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  theme: 'dark',
+  language: 'ja',
+  fontFamily: 'sans',
+  furigana: { ...DEFAULT_FURIGANA },
+  showKana: false,
+  showRomaji: false,
+  showEnglishHint: false,
+  includePunctuation: true,
+  soundVolume: 'normal',
+  focusMode: true,
+  wordLevel: 'all',
+  inputMode: 'romaji',
+  mixCustomIntoAll: false,
+};
+
+export function loadSettings(): UserSettings {
+  const defaultLang = detectDefaultLanguage();
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS, language: defaultLang };
+    const parsed = JSON.parse(raw) as Partial<UserSettings>;
+    return {
+      theme: parsed.theme === 'light' ? 'light' : 'dark',
+      language: parsed.language === 'en' || parsed.language === 'ja' ? parsed.language : defaultLang,
+      fontFamily: parsed.fontFamily === 'serif' ? 'serif' : 'sans',
+      furigana: normalizeFurigana(parsed.furigana),
+      showKana: typeof parsed.showKana === 'boolean' ? parsed.showKana : DEFAULT_SETTINGS.showKana,
+      showRomaji: typeof parsed.showRomaji === 'boolean' ? parsed.showRomaji : DEFAULT_SETTINGS.showRomaji,
+      showEnglishHint:
+        typeof parsed.showEnglishHint === 'boolean' ? parsed.showEnglishHint : DEFAULT_SETTINGS.showEnglishHint,
+      includePunctuation:
+        typeof parsed.includePunctuation === 'boolean'
+          ? parsed.includePunctuation
+          : DEFAULT_SETTINGS.includePunctuation,
+      //older saves stored a soundEnabled boolean
+      soundVolume:
+        parsed.soundVolume === 'off' || parsed.soundVolume === 'normal' || parsed.soundVolume === 'loud'
+          ? parsed.soundVolume
+          : typeof (parsed as { soundEnabled?: unknown }).soundEnabled === 'boolean'
+            ? (parsed as { soundEnabled?: boolean }).soundEnabled
+              ? 'normal'
+              : 'off'
+            : DEFAULT_SETTINGS.soundVolume,
+      focusMode:
+        typeof parsed.focusMode === 'boolean' ? parsed.focusMode : DEFAULT_SETTINGS.focusMode,
+      wordLevel:
+        parsed.wordLevel === 'beginner' ||
+        parsed.wordLevel === 'easy' ||
+        parsed.wordLevel === 'normal' ||
+        parsed.wordLevel === 'hard'
+          ? parsed.wordLevel
+          : 'all',
+      inputMode: parsed.inputMode === 'ime' ? 'ime' : 'romaji',
+      mixCustomIntoAll:
+        typeof parsed.mixCustomIntoAll === 'boolean'
+          ? parsed.mixCustomIntoAll
+          : DEFAULT_SETTINGS.mixCustomIntoAll,
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(settings: UserSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    //ignore quota or storage unavailability errors
+  }
+}
+
+//category ids renamed to match the site's names (Popular Reads, Advanced, Esoteric)
+const LEGACY_CATEGORY_IDS: Record<string, string> = {
+  news: 'popular',
+  hard: 'advanced',
+  abyss: 'esoteric',
+};
+
+export function migrateCategoryId(category: string): string {
+  return LEGACY_CATEGORY_IDS[category] ?? category;
+}
+
+export function loadHistory(): RunResult[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as RunResult[]).map((r) => ({
+      ...r,
+      category: migrateCategoryId(r.category) as RunResult['category'],
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function loadPersonalBests(): PersonalBestsMap {
+  try {
+    const raw = localStorage.getItem(BESTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    //re-key bests saved under old category ids, keeping the better score on collision
+    const bests: PersonalBestsMap = {};
+    for (const [key, best] of Object.entries(parsed as PersonalBestsMap)) {
+      const sep = key.indexOf(':');
+      const newKey = sep === -1 ? key : `${migrateCategoryId(key.slice(0, sep))}${key.slice(sep)}`;
+      if (!bests[newKey] || best.kpm > bests[newKey].kpm) bests[newKey] = best;
+    }
+    return bests;
+  } catch {
+    return {};
+  }
+}
+
+export function getBestKey(category: string, modeLabel: string): string {
+  return `${category}:${modeLabel}`;
+}
+
+export function saveRunResult(result: RunResult): {
+  history: RunResult[];
+  bests: PersonalBestsMap;
+  isNewBest: boolean;
+} {
+  const existingHistory = loadHistory();
+  const history = [result, ...existingHistory].slice(0, MAX_HISTORY);
+
+  const bests = loadPersonalBests();
+  const key = getBestKey(result.category, result.modeLabel);
+  const prevBest = bests[key];
+  let isNewBest = false;
+
+  if (!prevBest || result.kpm > prevBest.kpm) {
+    isNewBest = true;
+    bests[key] = {
+      kpm: result.kpm,
+      wpm: result.wpm,
+      accuracy: result.accuracy,
+      timestamp: result.timestamp,
+    };
+  }
+
+  const prevOverall = bests['overall'];
+  if (!prevOverall || result.kpm > prevOverall.kpm) {
+    bests['overall'] = {
+      kpm: result.kpm,
+      wpm: result.wpm,
+      accuracy: result.accuracy,
+      timestamp: result.timestamp,
+    };
+  }
+
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    localStorage.setItem(BESTS_KEY, JSON.stringify(bests));
+  } catch {
+    // ignore storage errors
+  }
+
+  return { history, bests, isNewBest };
+}
+
+export function clearHistory(): void {
+  try {
+    localStorage.removeItem(HISTORY_KEY);
+    localStorage.removeItem(BESTS_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadCustomText(): string {
+  try {
+    return localStorage.getItem(CUSTOM_TEXT_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveCustomText(raw: string): void {
+  try {
+    localStorage.setItem(CUSTOM_TEXT_KEY, raw);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+//last picked category + mode, so returning users land where they left off
+export interface SessionPrefs {
+  category: CategoryId;
+  lastSentenceCategory: CategoryId;
+  mode: SessionMode;
+}
+
+//find a decent lvl for common users to start
+export const DEFAULT_SESSION: SessionPrefs = {
+  category: 'everyday',
+  lastSentenceCategory: 'everyday',
+  mode: { type: 'sentences', count: 1 },
+};
+
+const CATEGORY_IDS: CategoryId[] = [
+  'all',
+  'beginner',
+  'everyday',
+  'popular',
+  'literature',
+  'advanced',
+  'long',
+  'esoteric',
+  'words',
+  'custom',
+];
+
+function parseMode(raw: unknown): SessionMode | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as { type?: unknown; seconds?: unknown; count?: unknown };
+  if (m.type === 'endless') return { type: 'endless' };
+  if (m.type === 'time' && (m.seconds === 15 || m.seconds === 30 || m.seconds === 60 || m.seconds === 120)) {
+    return { type: 'time', seconds: m.seconds };
+  }
+  if (m.type === 'sentences' && (m.count === 1 || m.count === 5 || m.count === 10 || m.count === 20)) {
+    return { type: 'sentences', count: m.count };
+  }
+  if (m.type === 'words' && (m.count === 10 || m.count === 25 || m.count === 50 || m.count === 100)) {
+    return { type: 'words', count: m.count };
+  }
+  return null;
+}
+
+export function loadSessionPrefs(): SessionPrefs {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return DEFAULT_SESSION;
+    const parsed = JSON.parse(raw) as Partial<Record<keyof SessionPrefs, unknown>>;
+    const category = CATEGORY_IDS.includes(parsed.category as CategoryId)
+      ? (parsed.category as CategoryId)
+      : DEFAULT_SESSION.category;
+    const lastSentenceCategory = CATEGORY_IDS.includes(parsed.lastSentenceCategory as CategoryId)
+      ? (parsed.lastSentenceCategory as CategoryId)
+      : DEFAULT_SESSION.lastSentenceCategory;
+    return { category, lastSentenceCategory, mode: parseMode(parsed.mode) ?? DEFAULT_SESSION.mode };
+  } catch {
+    return DEFAULT_SESSION;
+  }
+}
+
+export function saveSessionPrefs(prefs: SessionPrefs): void {
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadOnboarded(): boolean {
+  try {
+    if (localStorage.getItem(ONBOARDED_KEY) === '1') return true;
+    return loadHistory().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function saveOnboarded(): void {
+  try {
+    localStorage.setItem(ONBOARDED_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}

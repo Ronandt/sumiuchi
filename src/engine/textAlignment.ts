@@ -1,0 +1,457 @@
+import type { TextSegment } from '../types';
+import { JAPANESE_PUNCTUATION_REGEX, getDigramKanaRomaji } from './romajiTable';
+import { normalizeKana } from './typingEngine';
+
+export type { TextSegment };
+
+type TokenKind = 'kanji' | 'katakana' | 'hiragana' | 'alnum' | 'punctuation' | 'space' | 'other';
+
+interface RawToken {
+  text: string;
+  kind: TokenKind;
+  normalized: string;
+}
+
+const TYPED_PUNCTUATION_SET = new Set(['、', '。', '「', '」', '！', '？']);
+
+//shown in the sentence but not typed so aligned like a word-boundary space
+const DISPLAY_ONLY_SEPARATORS = new Set(['・']);
+
+function isKanjiChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 0x4e00 && code <= 0x9fff) ||
+    (code >= 0x3400 && code <= 0x4dbf) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    ch === '々' ||
+    ch === '〆'
+  );
+}
+
+function isKatakanaChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return code >= 0x30a1 && code <= 0x30f6;
+}
+
+function isHiraganaChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return code >= 0x3041 && code <= 0x3096;
+}
+
+function isAlnumChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0xff10 && code <= 0xff19) ||
+    (code >= 0xff21 && code <= 0xff3a) ||
+    (code >= 0xff41 && code <= 0xff5a)
+  );
+}
+
+function isWhitespaceChar(ch: string): boolean {
+  return /\s/.test(ch);
+}
+
+function classifyChar(text: string, idx: number, prevKind: TokenKind | null): TokenKind {
+  const ch = text[idx];
+  if (isWhitespaceChar(ch) || DISPLAY_ONLY_SEPARATORS.has(ch)) return 'space';
+  if (TYPED_PUNCTUATION_SET.has(ch)) return 'punctuation';
+
+  //treat ヶ/ヵ as kanji when adjacent to kanji (cases like 一ヶ月, 三ヵ月)
+  if (ch === 'ヶ' || ch === 'ヵ') {
+    const prevIsKanji = prevKind === 'kanji';
+    const nextIsKanji = idx + 1 < text.length && isKanjiChar(text[idx + 1]);
+    if (prevIsKanji || nextIsKanji) {
+      return 'kanji';
+    }
+    return 'katakana';
+  }
+
+  //long vowel mark e.g ー attaches to preceding katakana or hiragana run
+  if (ch === 'ー') {
+    if (prevKind === 'katakana') return 'katakana';
+    if (prevKind === 'hiragana') return 'hiragana';
+    return 'katakana';
+  }
+
+  if (isKanjiChar(ch)) return 'kanji';
+  if (isKatakanaChar(ch)) return 'katakana';
+  if (isHiraganaChar(ch)) return 'hiragana';
+  if (isAlnumChar(ch)) return 'alnum';
+  return 'other';
+}
+
+function tokenizeText(text: string): RawToken[] {
+  const tokens: RawToken[] = [];
+  let i = 0;
+
+  while (i < text.length) {
+    const prevKind = tokens.length > 0 ? tokens[tokens.length - 1].kind : null;
+    const kind = classifyChar(text, i, prevKind);
+
+    if (kind === 'punctuation' || kind === 'other') {
+      const ch = text[i];
+      tokens.push({ text: ch, kind, normalized: ch });
+      i++;
+      continue;
+    }
+
+    let j = i + 1;
+    while (j < text.length) {
+      const nextKind = classifyChar(text, j, kind);
+      if (nextKind !== kind) break;
+      j++;
+    }
+
+    const slice = text.slice(i, j);
+    const normalized =
+      kind === 'katakana' || kind === 'hiragana' || kind === 'alnum'
+        ? normalizeKana(slice, true)
+        : '';
+
+    tokens.push({ text: slice, kind, normalized });
+    i = j;
+  }
+
+  return tokens;
+}
+
+function variableLengthCost(charCount: number, kanaLen: number): number {
+  if (kanaLen <= 0) return 1000;
+  const minPreferred = charCount;
+  const maxPreferred = charCount * 4;
+  if (kanaLen >= minPreferred && kanaLen <= maxPreferred) {
+    return Math.abs(kanaLen - charCount * 2.0) * 0.5;
+  }
+  if (kanaLen < minPreferred) {
+    return 10 + (minPreferred - kanaLen) * 5;
+  }
+  return 4 + (kanaLen - maxPreferred) * 3;
+}
+
+//keep punctuation and single-space word boundaries as anchors for dp alignment
+function normalizeForAlignment(rawKana: string): string {
+  const parts = rawKana
+    .trim()
+    .split(/[\s\u3000・]+/)
+    .filter((p) => p.length > 0)
+    .map((p) => normalizeKana(p, true));
+  return parts.join(' ');
+}
+
+function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, number]> | null {
+  const M = tokens.length;
+  const N = fullKana.length;
+
+  //dp[i][j] = min cost to align tokens[0..i) with fullKana[0..j)
+  //more dp...
+  const INF = 1e9;
+  const dp: Float64Array[] = Array.from({ length: M + 1 }, () => {
+    const arr = new Float64Array(N + 1);
+    arr.fill(INF);
+    return arr;
+  });
+  const parent: Int32Array[] = Array.from({ length: M + 1 }, () => {
+    const arr = new Int32Array(N + 1);
+    arr.fill(-1);
+    return arr;
+  });
+
+  dp[0][0] = 0;
+
+  for (let i = 0; i < M; i++) {
+    const tok = tokens[i];
+    const row = dp[i];
+    const nextRow = dp[i + 1];
+    const nextParent = parent[i + 1];
+
+    for (let j = 0; j <= N; j++) {
+      const baseCost = row[j];
+      if (baseCost >= INF) continue;
+
+      if (tok.kind === 'space') {
+        if (j < N && fullKana[j] === ' ') {
+          if (baseCost < nextRow[j + 1]) {
+            nextRow[j + 1] = baseCost;
+            nextParent[j + 1] = j;
+          }
+        }
+        //allow zero-width match if rawKana omitted the space
+        if (baseCost + 6 < nextRow[j]) {
+          nextRow[j] = baseCost + 6;
+          nextParent[j] = j;
+        }
+        continue;
+      }
+
+      if (tok.kind === 'punctuation' || tok.kind === 'other') {
+        if (j < N && fullKana[j] === tok.text) {
+          if (baseCost < nextRow[j + 1]) {
+            nextRow[j + 1] = baseCost;
+            nextParent[j + 1] = j;
+          }
+        }
+        //allow zero-width match if rawKana omitted it
+        const skipPenalty = tok.kind === 'punctuation' ? 6 : 0.1;
+        if (baseCost + skipPenalty < nextRow[j]) {
+          nextRow[j] = baseCost + skipPenalty;
+          nextParent[j] = j;
+        }
+        continue;
+      }
+
+      if (tok.kind === 'hiragana' || tok.kind === 'katakana') {
+        const expected = tok.normalized;
+        const len = expected.length;
+        if (j + len <= N && fullKana.slice(j, j + len) === expected) {
+          if (baseCost < nextRow[j + len]) {
+            nextRow[j + len] = baseCost;
+            nextParent[j + len] = j;
+          }
+        }
+        continue;
+      }
+
+      if (tok.kind === 'alnum') {
+        const expected = tok.normalized;
+        const exactLen = expected.length;
+        if (exactLen > 0 && j + exactLen <= N && fullKana.slice(j, j + exactLen) === expected) {
+          if (baseCost < nextRow[j + exactLen]) {
+            nextRow[j + exactLen] = baseCost;
+            nextParent[j + exactLen] = j;
+          }
+        }
+        //phonetic reading like AI -> えーあい, 3 -> さん
+        const maxLen = Math.min(N - j, Math.max(tok.text.length * 6, 12));
+        for (let len = 1; len <= maxLen; len++) {
+          if (fullKana[j + len - 1] === ' ') break;
+          const cost = baseCost + 0.5 + variableLengthCost(tok.text.length, len);
+          if (cost < nextRow[j + len]) {
+            nextRow[j + len] = cost;
+            nextParent[j + len] = j;
+          }
+        }
+        continue;
+      }
+
+      const maxLen = Math.min(N - j, Math.max(tok.text.length * 6, 12));
+      for (let len = 1; len <= maxLen; len++) {
+        //to prevent kanji spanning across a space anchor
+        if (fullKana[j + len - 1] === ' ') break;
+        const cost = baseCost + variableLengthCost(tok.text.length, len);
+        if (cost < nextRow[j + len]) {
+          nextRow[j + len] = cost;
+          nextParent[j + len] = j;
+        }
+      }
+    }
+  }
+
+  if (dp[M][N] >= INF) {
+    return null;
+  }
+
+  const spans: Array<[number, number]> = new Array(M);
+  let curJ = N;
+  for (let i = M; i > 0; i--) {
+    const prevJ = parent[i][curJ];
+    spans[i - 1] = [prevJ, curJ];
+    curJ = prevJ;
+  }
+
+  return spans;
+}
+
+function toSegmentKind(kind: TokenKind): TextSegment['kind'] {
+  if (kind === 'hiragana' || kind === 'katakana') return 'kana';
+  if (kind === 'kanji' || kind === 'alnum') return 'kanji';
+  return 'punctuation';
+}
+
+//keep 2-char digrams (ティ, ファ, きょ...) grouped so highlights stay synced
+function splitKanaUnits(run: string): string[] {
+  const units: string[] = [];
+  let k = 0;
+  while (k < run.length) {
+    if (k + 1 < run.length) {
+      const pair = normalizeKana(run.slice(k, k + 2), true);
+      if (pair.length === 2 && getDigramKanaRomaji(pair)) {
+        units.push(run.slice(k, k + 2));
+        k += 2;
+        continue;
+      }
+    }
+    units.push(run[k]);
+    k += 1;
+  }
+  return units;
+}
+
+//proportional fallback when dp can't align
+function alignProportionally(
+  tokens: RawToken[],
+  targetKana: string,
+  includePunctuation: boolean,
+): TextSegment[] {
+  const targetKanaLen = targetKana.length;
+  const expanded: RawToken[] = [];
+  for (const tok of tokens) {
+    if ((tok.kind === 'hiragana' || tok.kind === 'katakana') && tok.text.length > 1) {
+      for (const unit of splitKanaUnits(tok.text)) {
+        expanded.push({ text: unit, kind: tok.kind, normalized: normalizeKana(unit, true) });
+      }
+    } else {
+      expanded.push(tok);
+    }
+  }
+
+  const weights = expanded.map((t) => {
+    if (t.kind === 'space') return 0;
+    if (t.kind === 'punctuation') return includePunctuation ? 1 : 0;
+    if (t.kind === 'other') return 0;
+    return t.kind === 'kanji' ? t.text.length * 2 : t.text.length;
+  });
+
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  const segments: TextSegment[] = [];
+  let accWeight = 0;
+  let prevEnd = 0;
+
+  for (let i = 0; i < expanded.length; i++) {
+    const tok = expanded[i];
+    const isPunctuation = tok.kind === 'punctuation' || tok.kind === 'space';
+    const segKind = toSegmentKind(tok.kind);
+
+    if (weights[i] === 0 || totalWeight === 0) {
+      segments.push({
+        text: tok.text,
+        kanaStart: prevEnd,
+        kanaEnd: prevEnd,
+        kind: segKind,
+        ...(segKind === 'kanji' ? { reading: '' } : {}),
+        ...(isPunctuation ? { isPunctuation: true } : {}),
+      });
+      continue;
+    }
+
+    accWeight += weights[i];
+    const isLastWeighted = weights.slice(i + 1).every((w) => w === 0);
+    const nextEnd = isLastWeighted
+      ? targetKanaLen
+      : Math.min(targetKanaLen, Math.max(prevEnd, Math.round((accWeight / totalWeight) * targetKanaLen)));
+
+    segments.push({
+      text: tok.text,
+      kanaStart: prevEnd,
+      kanaEnd: nextEnd,
+      kind: segKind,
+      ...(segKind === 'kanji' ? { reading: targetKana.slice(prevEnd, nextEnd) } : {}),
+      ...(isPunctuation ? { isPunctuation: true } : {}),
+    });
+    prevEnd = nextEnd;
+  }
+
+  return segments;
+}
+
+export function alignTextToKana(
+  text: string,
+  rawKana: string,
+  includePunctuation: boolean,
+): TextSegment[] {
+  if (text.length === 0) {
+    return [];
+  }
+
+  const tokens = tokenizeText(text);
+  const alignKana = normalizeForAlignment(rawKana);
+  const targetKana = normalizeKana(rawKana, includePunctuation);
+
+  if (targetKana.length === 0) {
+    const emptySegments: TextSegment[] = [];
+    for (const tok of tokens) {
+      const segKind = toSegmentKind(tok.kind);
+      if ((tok.kind === 'hiragana' || tok.kind === 'katakana') && tok.text.length > 1) {
+        for (const unit of splitKanaUnits(tok.text)) {
+          emptySegments.push({ text: unit, kanaStart: 0, kanaEnd: 0, kind: 'kana' });
+        }
+      } else {
+        const isPunctuation = tok.kind === 'punctuation' || tok.kind === 'space';
+        emptySegments.push({
+          text: tok.text,
+          kanaStart: 0,
+          kanaEnd: 0,
+          kind: segKind,
+          ...(segKind === 'kanji' ? { reading: '' } : {}),
+          ...(isPunctuation ? { isPunctuation: true } : {}),
+        });
+      }
+    }
+    return emptySegments;
+  }
+
+  const dpSpans = alignWithDP(tokens, alignKana);
+  if (!dpSpans) {
+    return alignProportionally(tokens, targetKana, includePunctuation);
+  }
+
+  //map alignKana indices -> targetKana indices (spaces stay zero-width)
+  const indexMap = new Int32Array(alignKana.length + 1);
+  let targetPos = 0;
+  for (let i = 0; i < alignKana.length; i++) {
+    indexMap[i] = targetPos;
+    const ch = alignKana[i];
+    if (ch === ' ') {
+      continue;
+    }
+    if (!includePunctuation) {
+      JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
+      if (JAPANESE_PUNCTUATION_REGEX.test(ch)) {
+        continue;
+      }
+    }
+    targetPos++;
+  }
+  indexMap[alignKana.length] = targetPos;
+
+  const segments: TextSegment[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const [fullStart, fullEnd] = dpSpans[i];
+    const segKind = toSegmentKind(tok.kind);
+
+    if (
+      (tok.kind === 'hiragana' || tok.kind === 'katakana') &&
+      fullEnd - fullStart === tok.text.length
+    ) {
+      let offset = 0;
+      for (const unit of splitKanaUnits(tok.text)) {
+        segments.push({
+          text: unit,
+          kanaStart: indexMap[fullStart + offset],
+          kanaEnd: indexMap[fullStart + offset + unit.length],
+          kind: 'kana',
+        });
+        offset += unit.length;
+      }
+      continue;
+    }
+
+    const isPunctuation = tok.kind === 'punctuation' || tok.kind === 'space';
+    const reading =
+      segKind === 'kanji' ? alignKana.slice(fullStart, fullEnd).replace(/ /g, '') : undefined;
+
+    segments.push({
+      text: tok.text,
+      kanaStart: indexMap[fullStart],
+      kanaEnd: indexMap[fullEnd],
+      kind: segKind,
+      ...(reading !== undefined ? { reading } : {}),
+      ...(isPunctuation ? { isPunctuation: true } : {}),
+    });
+  }
+
+  return segments;
+}

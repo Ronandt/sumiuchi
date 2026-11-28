@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>墨打 Sumiuchi | Japanese Typing</title>
+    <meta
+      name="description"
+      content="Japanese typing practice with real sentences from native books and Wikipedia. Type in romaji, no IME needed. Free, no account, works offline."
+    />
+
+    <!--og / twitter previews; SITE_URL gets swapped in at build time-->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="墨打 Sumiuchi" />
+    <meta property="og:title" content="墨打 Sumiuchi | Japanese Typing" />
+    <meta
+      property="og:description"
+      content="Type real Japanese sentences from native books in romaji. No IME needed, furigana where you want it, works offline."
+    />
+    <meta property="og:url" content="__SITE_URL__/" />
+    <meta property="og:image" content="__SITE_URL__/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="墨打 typing screen: a Japanese sentence with the current word highlighted" />
+    <meta property="og:locale" content="ja_JP" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="墨打" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='13' fill='%23c8302a'/%3E%3Ctext x='32' y='34' dominant-baseline='central' text-anchor='middle' fill='%23fffaf5' font-family='sans-serif' font-size='40' font-weight='700'%3E%E5%A2%A8%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Noto+Sans+JP:wght@300;400;500;600;700&family=Noto+Serif+JP:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
