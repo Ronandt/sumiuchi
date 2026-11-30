@@ -4,7 +4,7 @@ import {
   getDigramKanaRomaji,
   getSingleKanaRomaji,
 } from './romajiTable';
-import { alignTextToKana } from './textAlignment';
+import { alignToActiveKana, wordGapPositions } from './textAlignment';
 import { KANA_DAKUTEN_DECOMPOSE, mapJisKanaCode } from './jisKanaTable';
 
 const SOKUON_EXPLICIT_ROMAJI = ['xtu', 'ltu', 'xtsu', 'ltsu'] as const;
@@ -505,11 +505,11 @@ const ALT_READING_RULES: readonly AltReadingRule[] = [
 ];
 
 function getAlternateKanaCandidates(
-  sentenceText: string,
+  sentence: SentenceItem,
   normalizedKana: string,
   kanaIndex: number,
   includePunctuation: boolean,
-  segments = alignTextToKana(sentenceText, normalizedKana, includePunctuation),
+  segments = alignToActiveKana(sentence.text, sentence.kana, normalizedKana, includePunctuation),
 ): Array<{ swappedKana: string; currentRemaining: string; altRemaining: string }> {
   const segIndices: number[] = [];
   const activeIdx = segments.findIndex(
@@ -600,7 +600,7 @@ function tryAlternateReading(
   JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
   const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(state.normalizedKana);
   const candidates = getAlternateKanaCandidates(
-    state.sentence.text,
+    state.sentence,
     state.normalizedKana,
     state.kanaIndex,
     includePunctuation,
@@ -619,6 +619,18 @@ function tryAlternateReading(
   }
 
   return null;
+}
+
+//words mode: a lone n can finish a word-final ん even before a vowel/y (洗練　青空), since a word can't run on into な
+function tryWordEndSingleN(state: EngineState, key: string): AdvanceResult | null {
+  const { normalizedKana, kanaIndex } = state;
+  if (state.pendingRomaji !== 'n' || normalizedKana[kanaIndex] !== 'ん') return null;
+  JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
+  const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(normalizedKana);
+  if (!wordGapPositions(state.sentence.kana, normalizedKana, includePunctuation).includes(kanaIndex + 1)) return null;
+  const next = tryAdvance(normalizedKana, kanaIndex + 1, '', key);
+  if (!next.accepted) return null;
+  return { ...next, committedRomaji: 'n' + next.committedRomaji };
 }
 
 export function processKeystroke(
@@ -644,6 +656,11 @@ export function processKeystroke(
       activeKana = altMatch.normalizedKana;
       result = altMatch.result;
     }
+  }
+
+  if (!result.accepted) {
+    const wordEndN = tryWordEndSingleN(state, normalizedKey);
+    if (wordEndN) result = wordEndN;
   }
 
   if (result.accepted) {
@@ -820,7 +837,7 @@ export function processKanaKeystroke(
   if (!result.accepted) {
     const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(state.normalizedKana);
     const candidates = getAlternateKanaCandidates(
-      state.sentence.text,
+      state.sentence,
       state.normalizedKana,
       state.kanaIndex,
       includePunctuation,
@@ -953,7 +970,7 @@ export function processImeInput(
   }
 
   let normalizedKana = state.normalizedKana;
-  let segments = alignTextToKana(state.sentence.text, normalizedKana, includePunctuation);
+  let segments = alignToActiveKana(state.sentence.text, state.sentence.kana, normalizedKana, includePunctuation);
 
   let kanaIndex = state.kanaIndex;
   let correctKeystrokes = state.correctKeystrokes;
@@ -1034,7 +1051,7 @@ export function processImeInput(
       }
     } else {
       const altCandidates = getAlternateKanaCandidates(
-        state.sentence.text,
+        state.sentence,
         normalizedKana,
         kanaIndex,
         includePunctuation,
@@ -1049,7 +1066,7 @@ export function processImeInput(
         );
         if (altMatch) {
           normalizedKana = altMatch.swappedKana;
-          segments = alignTextToKana(state.sentence.text, normalizedKana, includePunctuation);
+          segments = alignToActiveKana(state.sentence.text, state.sentence.kana, normalizedKana, includePunctuation);
         }
       }
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SENTENCES } from '../data/sentences';
 import { JOYO_KANJI, isRareKanji, segmentHasRareKanji, segmentMatchesWords } from './kanjiLevel';
-import { alignTextToKana } from './textAlignment';
+import { alignTextToKana, alignToActiveKana } from './textAlignment';
+import { WORD_BANK } from '../data/words';
 import { normalizeKana } from './typingEngine';
 
 describe('alignTextToKana', () => {
@@ -375,5 +376,39 @@ describe('segmentMatchesWords', () => {
     expect(segmentMatchesWords(seg('りなこ', 'kana'), ['りなこ'])).toBe(false);
     expect(segmentMatchesWords(seg('学校'), ['莉奈子'])).toBe(false);
     expect(segmentMatchesWords(seg('学校'))).toBe(false);
+  });
+});
+
+describe('alignToActiveKana (words mode gaps)', () => {
+  it('keeps each word reading inside its own word when the live kana has no spaces', () => {
+    const text = '咄嗟　縹渺　帰る　頭　呟く';
+    const kana = 'とっさ　ひょうびょう　かえる　あたま　つぶやく';
+    const segs = alignToActiveKana(text, kana, normalizeKana(kana, true), true);
+    const kanji = segs.filter((s) => s.kind === 'kanji').map((s) => [s.text, s.reading]);
+    expect(kanji).toEqual([['咄嗟', 'とっさ'], ['縹渺', 'ひょうびょう'], ['帰', 'かえ'], ['頭', 'あたま'], ['呟', 'つぶや']]);
+  });
+
+  it('shifts later gaps after an alternate-reading swap', () => {
+    const segs = alignToActiveKana('私　頭', 'わたし　あたま', 'わたくしあたま', true);
+    expect(segs.filter((s) => s.kind === 'kanji').map((s) => s.reading)).toEqual(['わたくし', 'あたま']);
+  });
+
+  it('never lets a segment straddle a word gap across the whole word bank', () => {
+    const broken: string[] = [];
+    for (let i = 0; i < WORD_BANK.length; i += 9) {
+      const line = WORD_BANK.slice(i, i + 9);
+      const text = line.map((w) => w.text).join('　');
+      const kana = line.map((w) => w.kana).join('　');
+      const norm = normalizeKana(kana, true);
+      const ends: number[] = [];
+      let pos = 0;
+      for (const w of line) ends.push((pos += normalizeKana(w.kana, true).length));
+      for (const seg of alignToActiveKana(text, kana, norm, true)) {
+        if (seg.kanaEnd === seg.kanaStart) continue;
+        const wordIdx = ends.findIndex((e) => seg.kanaStart < e);
+        if (seg.kanaEnd > ends[wordIdx]) broken.push(`${seg.text}=${norm.slice(seg.kanaStart, seg.kanaEnd)}`);
+      }
+    }
+    expect(broken).toEqual([]);
   });
 });

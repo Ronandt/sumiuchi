@@ -892,3 +892,24 @@ describe('direct JIS Kana input (processKanaKeystroke)', () => {
     expect(direct.completedSentence).toBe(true);
   });
 });
+
+describe('word-final ん in words mode', () => {
+  const words = makeSentence('せんれん　あおぞら　けんさん　やま', '洗練　青空　研鑽　山');
+
+  it('accepts a single n before a vowel or y when ん ends a word', () => {
+    const res = typeString(createEngineState(words, true), 'senrenaozorakensanyama');
+    expect(res.allAccepted).toBe(true);
+    expect(res.completedAtEnd).toBe(true);
+  });
+
+  it('still accepts nn there', () => {
+    const res = typeString(createEngineState(words, true), 'sennrennaozorakennsannyama');
+    expect(res.allAccepted).toBe(true);
+    expect(res.completedAtEnd).toBe(true);
+  });
+
+  it('keeps nn mandatory inside a word or sentence (れんあい)', () => {
+    const res = typeString(createEngineState(makeSentence('れんあい', '恋愛'), true), 'renai');
+    expect(res.allAccepted).toBe(false);
+  });
+});

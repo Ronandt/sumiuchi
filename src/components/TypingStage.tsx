@@ -14,7 +14,7 @@ import type {
   TextSegment,
   UserSettings,
 } from '../types';
-import { alignTextToKana } from '../engine/textAlignment';
+import { alignTextToKana, alignToActiveKana } from '../engine/textAlignment';
 import { kanjiFillPercent } from '../engine/kanjiProgress';
 import { isFuriganaOn, shouldShowFurigana } from '../engine/furigana';
 import { DIGRAM_KANA_ROMAJI, SINGLE_KANA_ROMAJI } from '../engine/romajiTable';
@@ -200,8 +200,9 @@ export function TypingStage({
 
   const textSegments = useMemo(
     () =>
-      alignTextToKana(
+      alignToActiveKana(
         engineState.sentence.text,
+        engineState.sentence.kana,
         engineState.normalizedKana,
         settings.includePunctuation
       ),

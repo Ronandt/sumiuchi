@@ -356,6 +356,52 @@ function alignProportionally(
   return segments;
 }
 
+//normalizedKana has the word-gap spaces stripped, and without them adjacent kanji words (咄嗟　縹渺) split anywhere.
+//put the gaps back from the raw kana, shifting the ones after an alternate-reading swap by its length change
+export function wordGapPositions(rawKana: string, activeKana: string, includePunctuation: boolean): number[] {
+  const parts = rawKana.split(/[ 　]/);
+  if (parts.length === 1) return [];
+  const orig = normalizeKana(rawKana, includePunctuation);
+
+  let prefix = 0;
+  while (prefix < orig.length && orig[prefix] === activeKana[prefix]) prefix++;
+  let suffix = 0;
+  const maxSuffix = Math.min(orig.length, activeKana.length) - prefix;
+  while (suffix < maxSuffix && orig[orig.length - 1 - suffix] === activeKana[activeKana.length - 1 - suffix]) suffix++;
+  const delta = activeKana.length - orig.length;
+
+  const gaps: number[] = [];
+  let pos = 0;
+  for (let i = 0; i < parts.length - 1; i++) {
+    pos += normalizeKana(parts[i], includePunctuation).length;
+    gaps.push(pos >= orig.length - suffix ? pos + delta : pos);
+  }
+  return gaps;
+}
+
+function restoreWordGaps(rawKana: string, activeKana: string, includePunctuation: boolean): string {
+  if (!/[ 　]/.test(rawKana)) return activeKana;
+  if (normalizeKana(rawKana, includePunctuation) === activeKana) return rawKana;
+  const gaps = wordGapPositions(rawKana, activeKana, includePunctuation);
+  let out = '';
+  let last = 0;
+  for (const g of gaps) {
+    out += activeKana.slice(last, g) + '　';
+    last = g;
+  }
+  return out + activeKana.slice(last);
+}
+
+//align against the engine's live kana (which may carry an alternate reading) without losing word gaps
+export function alignToActiveKana(
+  text: string,
+  rawKana: string,
+  activeKana: string,
+  includePunctuation: boolean,
+): TextSegment[] {
+  return alignTextToKana(text, restoreWordGaps(rawKana, activeKana, includePunctuation), includePunctuation);
+}
+
 export function alignTextToKana(
   text: string,
   rawKana: string,
