@@ -12,7 +12,9 @@ export interface UiCopy {
   displayFurigana: string;
   displayFont: string;
   displayInput: string;
-  inputModeLabels: Record<'romaji' | 'ime', string>;
+  inputModeLabels: Record<'romaji' | 'kana' | 'ime', string>;
+  toggleStrictIme: string;
+  toggleStrictImeTitle: string;
   fontSerif: string;
   fontSans: string;
   stateOn: string;
@@ -62,10 +64,13 @@ export interface UiCopy {
   imeWarningLead: string;
   imeWarningStrong: string;
   imeWarningTail: string;
+  btnSwitchToIme: string;
   btnClose: string;
   hudSentencesUnit: string;
   promptStart: string;
+  promptStartKana: string;
   promptStartIme: string;
+  promptStartStrictIme: string;
   tapToType: string;
   tapToResume: string;
   tapToTypeLabel: string;
@@ -87,6 +92,8 @@ export interface UiCopy {
   footerFocusOff: string;
   footerFocusTitle: string;
   footerCorpusCount: (count: number) => string;
+  footerChangelog: string;
+  changelogTitle: string;
   //resultsScreen
   resultsNewBest: string;
   resultsCorrectMistypes: (correct: number, mistypes: number) => string;
@@ -152,6 +159,7 @@ export interface UiCopy {
   infoShortcutRestart: string;
   infoShortcutPeek: string;
   infoShortcutPeekIme: string;
+  infoShortcutFurigana: string;
   infoShortcutClose: string;
   infoShortcutClear: string;
   infoShortcutEnter: string;
@@ -160,15 +168,18 @@ export interface UiCopy {
 const JA_COPY: UiCopy = {
   brandTitle: '墨打',
   brandTitleHint: 'クリックでやり直し',
-  btnDisplay: '表示',
-  btnDisplayTitle: '表示・書体・音声設定',
+  btnDisplay: '設定',
+  btnDisplayTitle: '表示・入力・音声設定',
   displayFurigana: 'ふりがな',
   displayFont: '書体',
   displayInput: '入力',
   inputModeLabels: {
     romaji: 'ローマ字',
-    ime: '日本語IME',
+    kana: 'かな入力',
+    ime: 'IME',
   },
+  toggleStrictIme: '漢字変換',
+  toggleStrictImeTitle: '漢字・カタカナへの正確な変換を必須にする',
   fontSerif: '明朝',
   fontSans: 'ゴシック',
   stateOn: 'オン',
@@ -260,10 +271,13 @@ const JA_COPY: UiCopy = {
   imeWarningLead: '日本語IMEが有効になっています。OSの入力を',
   imeWarningStrong: '英数（直接入力）',
   imeWarningTail: 'に切り替えてそのままローマ字入力してください。',
+  btnSwitchToIme: 'IMEモードに切替',
   btnClose: '閉じる',
   hudSentencesUnit: '文',
-  promptStart: 'ローマ字でそのままタイプして開始（IME・変換は不要）',
+  promptStart: 'ローマ字でそのままタイプして開始（IME不要・Spaceで読み表示・Alt+Fでふりがな切替）',
+  promptStartKana: 'JISかな入力でそのままタイプして開始（IMEはオフ）',
   promptStartIme: '日本語IMEで入力して開始（漢字変換・ひらがなどちらでも可）',
+  promptStartStrictIme: '日本語IMEで漢字・カタカナに変換して入力開始',
   tapToType: 'タップしてローマ字で入力',
   tapToResume: 'タップして再開',
   tapToTypeLabel: 'ローマ字入力',
@@ -284,6 +298,8 @@ const JA_COPY: UiCopy = {
   footerFocusOff: '集中モード: オフ',
   footerFocusTitle: '入力開始時に周囲のUIをフェードアウト（マウス移動またはEscで復帰）',
   footerCorpusCount: (count) => `${count.toLocaleString()}文収録 · 墨打`,
+  footerChangelog: '更新履歴',
+  changelogTitle: '更新履歴',
   resultsNewBest: 'NEW BEST',
   resultsCorrectMistypes: (correct, mistypes) => `${correct} 正打 / ${mistypes} ミス`,
   resultsMaxStreakSub: '連続正打',
@@ -379,16 +395,17 @@ const JA_COPY: UiCopy = {
   infoCorpusBody:
     '収録文は、日本語の小説・随筆と、歴史や哲学から医学・ITまで幅広い分野のWikipedia記事から集めたもので、手作りの入門文も少し加えています。分野によって使われる言葉が違うので、いろいろな日本語に慣れることができます。読みは原著のルビがあればそれを使い、ない部分はSudachiPyで付けています。旧仮名遣いや当て字を含む文は外し、すべての文がローマ字で最後まで打てることを確認しています。',
   infoFuriganaNote:
-    'ふりがなは「表示」メニューで切り替えます。初期設定の「固有名詞」は人名や地名に読みを付けます（日本・東京のように見慣れたものは除く）。「難読」は常用漢字以外の漢字と、原著でルビが付いていた語に付きます。この2つは同時にも使え、ほかに「すべて」と「オフ」があります。',
+    'ふりがなは「設定」メニューで切り替えます。初期設定の「固有名詞」は人名や地名に読みを付けます（日本・東京のように見慣れたものは除く）。「難読」は常用漢字以外の漢字と、原著でルビが付いていた語に付きます。この2つは同時にも使え、ほかに「すべて」と「オフ」があります。',
   infoFocusLabel: '集中モード',
   infoFocusDesc: '打ち始めるとヘッダーやボタンが消えます。マウスを動かすか Esc で元に戻ります。',
-  infoInputLabel: '入力方式（ローマ字 / 日本語IME）',
+  infoInputLabel: '入力方式（ローマ字 / かな入力 / 日本語IME）',
   infoInputDesc:
-    '「ローマ字」モードではIMEを使わずにそのまま打てます。普段使っているIMEやかな入力で打ちたい場合は「日本語IME」に切り替えてください。漢字に変換しても、ひらがなのまま確定しても正解になります（読みの表示は Alt+Space）。',
+    '「ローマ字」や「かな入力（JISかな）」ではOSのIMEをオフのまま直接打てます。普段使っているIMEや親指シフト等で漢字変換しながら打ちたい場合は「日本語IME」に切り替えてください。標準では漢字変換・ひらがな確定のどちらも正解になり、「漢字変換」をオンにすると漢字やカタカナへの正確な変換が必須になります（読みの表示は Alt+Space）。',
   infoShortcutsHeading: 'ショートカット',
   infoShortcutRestart: 'やり直し',
   infoShortcutPeek: '読み・ローマ字を表示（ローマ字モード）',
   infoShortcutPeekIme: '読みを表示（日本語IMEモード）',
+  infoShortcutFurigana: 'すべての漢字のふりがなをオン・オフ',
   infoShortcutClose: 'ダイアログを閉じる',
   infoShortcutClear: '入力途中のローマ字を消す（ミスにならない）',
   infoShortcutEnter: '次の文へ（リザルト画面）',
@@ -397,15 +414,18 @@ const JA_COPY: UiCopy = {
 const EN_COPY: UiCopy = {
   brandTitle: '墨打',
   brandTitleHint: 'Click to reset session',
-  btnDisplay: 'Display',
-  btnDisplayTitle: 'Display, font, and audio options',
+  btnDisplay: 'Settings',
+  btnDisplayTitle: 'Display, input, and audio settings',
   displayFurigana: 'Furigana',
   displayFont: 'Font',
   displayInput: 'Input',
   inputModeLabels: {
     romaji: 'Romaji',
-    ime: 'Japanese IME',
+    kana: 'JIS Kana',
+    ime: 'JP IME',
   },
+  toggleStrictIme: 'Strict kanji',
+  toggleStrictImeTitle: 'Require exact kanji and katakana conversion (reject unconverted hiragana)',
   fontSerif: 'Mincho',
   fontSans: 'Gothic',
   stateOn: 'On',
@@ -497,10 +517,13 @@ const EN_COPY: UiCopy = {
   imeWarningLead: 'OS Japanese IME is active. Switch to ',
   imeWarningStrong: 'Direct / Alphanumeric (英数)',
   imeWarningTail: ' input to type romaji directly.',
+  btnSwitchToIme: 'Switch to JP IME',
   btnClose: 'Close',
   hudSentencesUnit: 'lines',
-  promptStart: 'Start typing in romaji, no IME needed.',
+  promptStart: 'Start typing in romaji, no IME needed — Space peeks readings, Alt+F toggles all furigana.',
+  promptStartKana: 'Start typing with JIS Kana layout, no OS IME needed.',
   promptStartIme: 'Start typing with your Japanese IME (kanji and hiragana both work).',
+  promptStartStrictIme: 'Start typing with your Japanese IME (exact kanji & katakana required).',
   tapToType: 'Tap to type in romaji',
   tapToResume: 'Tap to keep typing',
   tapToTypeLabel: 'Romaji input',
@@ -521,6 +544,8 @@ const EN_COPY: UiCopy = {
   footerFocusOff: 'Focus: Off',
   footerFocusTitle: 'Fade out surrounding UI while typing (move mouse or press Esc to restore)',
   footerCorpusCount: (count) => `${count.toLocaleString()} sentences · Sumiuchi`,
+  footerChangelog: 'Changelog',
+  changelogTitle: 'Changelog',
   resultsNewBest: 'NEW BEST',
   resultsCorrectMistypes: (correct, mistypes) => `${correct} correct / ${mistypes} missed`,
   resultsMaxStreakSub: 'best streak',
@@ -616,16 +641,17 @@ const EN_COPY: UiCopy = {
   infoCorpusBody:
     'Sentences come from Japanese novels, essays and Wikipedia articles on everything from history and philosophy to medicine and tech, plus a small hand-written starter set. Each field has its own vocabulary, so the mix gets you used to more than one kind of Japanese. Book furigana is kept where it exists and SudachiPy fills in the rest. Lines with old-style kana or ateji are left out, and every line is checked against the romaji engine.',
   infoFuriganaNote:
-    "Furigana is set in Display. Names, the default, puts readings over people and places, but not familiar ones like 日本 or 東京. Rare covers kanji outside the Jōyō list and any word the original book gave furigana. You can have both on at once, or choose All or Off.",
+    "Furigana is set in Settings. Names, the default, puts readings over people and places, but not familiar ones like 日本 or 東京. Rare covers kanji outside the Jōyō list and any word the original book gave furigana. You can have both on at once, or choose All or Off.",
   infoFocusLabel: 'Focus mode',
   infoFocusDesc: 'Fades out the header, footer, and buttons once you start typing. Move the mouse or hit Esc to bring them back.',
-  infoInputLabel: 'Input mode (Romaji / Japanese IME)',
+  infoInputLabel: 'Input mode (Romaji / JIS Kana / Japanese IME)',
   infoInputDesc:
-    'Romaji mode lets you type straight away without turning on your OS IME. Switch to Japanese IME if you want to use your own IME (both kanji and hiragana work, and Alt+Space peeks the reading).',
+    'Romaji and JIS Kana modes let you type straight away without turning on your OS IME. Switch to Japanese IME if you want to use your own IME (by default both kanji and hiragana work; turn on Strict kanji to require exact kanji and katakana conversion, and Alt+Space peeks the reading).',
   infoShortcutsHeading: 'Shortcuts',
   infoShortcutRestart: 'Restart run',
   infoShortcutPeek: 'Peek reading or romaji (Romaji mode)',
   infoShortcutPeekIme: 'Peek reading (Japanese IME mode)',
+  infoShortcutFurigana: 'Toggle furigana on all kanji',
   infoShortcutClose: 'Close dialog',
   infoShortcutClear: 'Clear partial romaji, no mistype counted',
   infoShortcutEnter: 'Next line (Results screen)',

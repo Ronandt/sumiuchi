@@ -216,6 +216,15 @@ export function Header({
                     </button>
                     <button
                       type="button"
+                      className={`popover-seg ${settings.inputMode === 'kana' ? 'active' : ''}`}
+                      onClick={() => onUpdateSettings({ inputMode: 'kana' })}
+                      aria-pressed={settings.inputMode === 'kana'}
+                      data-input-mode-opt="kana"
+                    >
+                      {t.inputModeLabels.kana}
+                    </button>
+                    <button
+                      type="button"
                       className={`popover-seg ${settings.inputMode === 'ime' ? 'active' : ''}`}
                       onClick={() => onUpdateSettings({ inputMode: 'ime' })}
                       aria-pressed={settings.inputMode === 'ime'}
@@ -225,6 +234,35 @@ export function Header({
                     </button>
                   </div>
                 </div>
+
+                {settings.inputMode === 'ime' && (
+                  <div className="popover-row" title={t.toggleStrictImeTitle}>
+                    <span className="popover-label">{t.toggleStrictIme}</span>
+                    <div
+                      className="popover-segments popover-segments-binary"
+                      role="group"
+                      aria-label={t.toggleStrictIme}
+                      data-setting-toggle="strictIme"
+                    >
+                      <button
+                        type="button"
+                        className={`popover-seg ${!settings.strictIme ? 'active' : ''}`}
+                        onClick={() => onUpdateSettings({ strictIme: false })}
+                        aria-pressed={!settings.strictIme}
+                      >
+                        {t.stateOff}
+                      </button>
+                      <button
+                        type="button"
+                        className={`popover-seg ${settings.strictIme ? 'active' : ''}`}
+                        onClick={() => onUpdateSettings({ strictIme: true })}
+                        aria-pressed={settings.strictIme}
+                      >
+                        {t.stateOn}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="popover-divider" />
 

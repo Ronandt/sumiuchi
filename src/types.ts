@@ -41,7 +41,8 @@ export interface UserSettings {
   theme: 'dark' | 'light';
   language: 'ja' | 'en';
   fontFamily: 'serif' | 'sans';
-  inputMode: 'romaji' | 'ime';
+  inputMode: 'romaji' | 'kana' | 'ime';
+  strictIme: boolean;
   showKana: boolean;
   furigana: FuriganaPrefs;
   showRomaji: boolean;

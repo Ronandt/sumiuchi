@@ -28,8 +28,10 @@ import {
   createEngineState,
   normalizeKana,
   processImeInput,
+  processKanaKeystroke,
   processKeystroke,
 } from './engine/typingEngine';
+import { JIS_KANA_CODE_MAP } from './engine/jisKanaTable';
 import { classifySentence } from './engine/difficulty';
 import { getSentencesByCategory } from './data/sentences';
 import { parseCustomText } from './data/customParser';
@@ -45,6 +47,7 @@ import { ResultsScreen } from './components/ResultsScreen';
 import { CustomTextModal } from './components/CustomTextModal';
 import { HistoryModal } from './components/HistoryModal';
 import { InfoModal } from './components/InfoModal';
+import { ChangelogModal } from './components/ChangelogModal';
 import {
   clearHistory,
   loadCustomText,
@@ -318,6 +321,7 @@ export default function App() {
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [showInfoModal, setShowInfoModal] = useState(false);
+  const [showChangelogModal, setShowChangelogModal] = useState(false);
   const [showDisplayPopover, setShowDisplayPopover] = useState(false);
   const [imeWarning, setImeWarning] = useState(false);
   const [peekTrigger, setPeekTrigger] = useState(0);
@@ -326,12 +330,14 @@ export default function App() {
   const customModal = useExitTransition(showCustomModal);
   const historyModal = useExitTransition(showHistoryModal);
   const infoModal = useExitTransition(showInfoModal);
+  const changelogModal = useExitTransition(showChangelogModal);
 
   const startedAtRef = useRef<number | null>(null);
   const mouseOriginRef = useRef<{ x: number; y: number } | null>(null);
   const isRetryQueueRef = useRef<boolean>(false);
   const recentLevelsRef = useRef<number[]>([queue[0].difficulty]);
   const kpmHistoryRef = useRef<number[]>([]);
+  const typedSentencesRef = useRef<SentenceItem[]>([]);
   const lastSampledSecRef = useRef<number>(0);
   const countersRef = useRef<SessionCounters>(EMPTY_COUNTERS);
   const engineStateRef = useRef<EngineState>(engineState);
@@ -431,6 +437,7 @@ export default function App() {
       isRetryQueueRef.current = isRetryQueue;
       startedAtRef.current = null;
       kpmHistoryRef.current = [];
+      typedSentencesRef.current = [];
       lastSampledSecRef.current = 0;
       countersRef.current = { ...EMPTY_COUNTERS, mistypedKana: {} };
       queueRef.current = runQueue;
@@ -541,7 +548,7 @@ export default function App() {
       const historySamples =
         kpmHistoryRef.current.length > 0 ? [...kpmHistoryRef.current, kpm] : [kpm];
 
-      const touched = queueRef.current.slice(0, queueIndexRef.current + 1);
+      const touched = typedSentencesRef.current;
       const seenTexts = new Set<string>();
       const runSentences: SentenceItem[] = [];
       for (const s of touched) {
@@ -696,8 +703,9 @@ export default function App() {
   }, [settings.focusMode, showCustomModal, showHistoryModal, showInfoModal, showDisplayPopover]);
 
   useEffect(() => {
-    const onCompositionStart = () => {
+    const onCompositionStart = (e: CompositionEvent) => {
       if (settings.inputMode === 'ime') return;
+      if ((e.target as HTMLElement | null)?.classList.contains('touch-romaji-input')) return;
       if (showCustomModal || showHistoryModal || showInfoModal) return;
       setImeWarning(true);
     };
@@ -728,6 +736,18 @@ export default function App() {
     ) => {
       countersRef.current = nextCounters;
       setCounters(nextCounters);
+
+      if (
+        nextEngine.kanaIndex > 0 ||
+        nextEngine.pendingRomaji.length > 0 ||
+        nextEngine.correctKeystrokes > 0 ||
+        nextEngine.mistypes > 0
+      ) {
+        const list = typedSentencesRef.current;
+        if (list[list.length - 1]?.id !== nextEngine.sentence.id) {
+          list.push(nextEngine.sentence);
+        }
+      }
 
       if (completedSentence) {
         recordBookProgress(prevEngine.sentence);
@@ -769,7 +789,12 @@ export default function App() {
         acceptedChars,
         mistypedChars,
         completedSentence,
-      } = processImeInput(prevEngine, committedText, settings.includePunctuation);
+      } = processImeInput(
+        prevEngine,
+        committedText,
+        settings.includePunctuation,
+        settings.strictIme
+      );
 
       const prevCounters = countersRef.current;
       const keystrokeDelta = Math.max(
@@ -799,7 +824,7 @@ export default function App() {
       const feedback = mistypedChars > 0 ? 'mistype' : acceptedChars > 0 ? 'click' : null;
       commitInputResult(prevEngine, nextEngine, nextCounters, completedSentence, feedback);
     },
-    [runResult, handleImeStart, settings.includePunctuation, commitInputResult]
+    [runResult, handleImeStart, settings.includePunctuation, settings.strictIme, commitInputResult]
   );
 
   const handleRomajiBackspace = useCallback(() => {
@@ -872,13 +897,73 @@ export default function App() {
     [runResult, imeWarning, settings.focusMode, commitInputResult]
   );
 
+  const handleKanaKey = useCallback(
+    (code: string, shiftKey: boolean, rawKey: string) => {
+      if (runResult || finishedRef.current) return;
+
+      if (imeWarning) {
+        setImeWarning(false);
+      }
+
+      const prevEngine = engineStateRef.current;
+      const targetKana = prevEngine.normalizedKana[prevEngine.kanaIndex] ?? '';
+      const {
+        state: nextEngine,
+        accepted,
+        completedSentence,
+        ignored,
+      } = processKanaKeystroke(prevEngine, code, shiftKey, rawKey);
+      if (ignored) return;
+
+      if (!startedAtRef.current) {
+        startedAtRef.current = Date.now();
+        setHasStarted(true);
+      }
+
+      if (settings.focusMode) {
+        mouseOriginRef.current = null;
+        setIsFocusActive(true);
+      }
+
+      if (accepted) {
+        saveOnboarded();
+      }
+
+      const prevCounters = countersRef.current;
+      const nextMistypedKana = { ...prevCounters.mistypedKana };
+      if (!accepted && targetKana) {
+        nextMistypedKana[targetKana] = (nextMistypedKana[targetKana] ?? 0) + 1;
+      }
+
+      const nextStreak = accepted ? prevCounters.streak + 1 : 0;
+      const nextCounters: SessionCounters = {
+        correctKeystrokes: prevCounters.correctKeystrokes + (accepted ? 1 : 0),
+        mistypes: prevCounters.mistypes + (accepted ? 0 : 1),
+        streak: nextStreak,
+        maxStreak: Math.max(prevCounters.maxStreak, nextStreak),
+        sentencesCompleted: prevCounters.sentencesCompleted + (completedSentence ? 1 : 0),
+        mistypedKana: nextMistypedKana,
+      };
+
+      commitInputResult(
+        prevEngine,
+        nextEngine,
+        nextCounters,
+        completedSentence,
+        accepted ? 'click' : 'mistype'
+      );
+    },
+    [runResult, imeWarning, settings.focusMode, commitInputResult]
+  );
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (showCustomModal || showHistoryModal || showInfoModal) {
+      if (showCustomModal || showHistoryModal || showInfoModal || showChangelogModal) {
         if (e.key === 'Escape') {
           setShowCustomModal(false);
           setShowHistoryModal(false);
           setShowInfoModal(false);
+          setShowChangelogModal(false);
         }
         return;
       }
@@ -929,6 +1014,21 @@ export default function App() {
         return;
       }
 
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        e.code === 'KeyF' &&
+        !e.isComposing
+      ) {
+        e.preventDefault();
+        setSettings((prev) => ({
+          ...prev,
+          furigana: { ...prev.furigana, all: !prev.furigana.all },
+        }));
+        return;
+      }
+
       if (settings.inputMode === 'ime') return;
       if (isTouchInput) return;
 
@@ -950,6 +1050,12 @@ export default function App() {
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (settings.inputMode === 'kana') {
+        if (e.key.length !== 1 && !(e.code in JIS_KANA_CODE_MAP)) return;
+        e.preventDefault();
+        handleKanaKey(e.code, e.shiftKey, e.key);
+        return;
+      }
       if (e.key.length !== 1) return;
 
       e.preventDefault();
@@ -962,6 +1068,7 @@ export default function App() {
     showCustomModal,
     showHistoryModal,
     showInfoModal,
+    showChangelogModal,
     showDisplayPopover,
     runResult,
     mode.type,
@@ -973,13 +1080,21 @@ export default function App() {
     handleRomajiBackspace,
     handleSpacePeek,
     handleRomajiKey,
+    handleKanaKey,
   ]);
 
   const handleUpdateSettings = (patch: Partial<UserSettings>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
-    if (patch.inputMode === 'ime') {
-      setImeWarning(false);
+    if (patch.inputMode && patch.inputMode !== settings.inputMode) {
+      if (patch.inputMode === 'ime') {
+        setImeWarning(false);
+      }
+      const cleared = clearPendingRomaji(engineStateRef.current);
+      if (cleared !== engineStateRef.current) {
+        engineStateRef.current = cleared;
+        setEngineState(cleared);
+      }
     }
     if (
       typeof patch.includePunctuation === 'boolean' &&
@@ -1168,6 +1283,7 @@ export default function App() {
     !showCustomModal &&
     !showHistoryModal &&
     !showInfoModal &&
+    !showChangelogModal &&
     !showDisplayPopover;
 
   return (
@@ -1231,10 +1347,15 @@ export default function App() {
             liveKpm={liveKpm}
             imeWarning={imeWarning}
             isModalOpen={
-              showCustomModal || showHistoryModal || showInfoModal || showDisplayPopover
+              showCustomModal ||
+              showHistoryModal ||
+              showInfoModal ||
+              showChangelogModal ||
+              showDisplayPopover
             }
             peekTrigger={peekTrigger}
             onDismissImeWarning={() => setImeWarning(false)}
+            onSwitchToIme={() => handleUpdateSettings({ inputMode: 'ime' })}
             onImeStart={handleImeStart}
             onImeCommit={handleImeCommit}
             onRomajiKey={handleRomajiKey}
@@ -1259,19 +1380,36 @@ export default function App() {
           </span>
         </div>
         <span className="footer-corpus-meta">
-          <span>墨打 · Sumiuchi</span>
-          <span className="footer-meta-sep" aria-hidden="true">·</span>
+          <button
+            type="button"
+            className="footer-link"
+            onClick={() => {
+              setShowDisplayPopover(false);
+              setShowChangelogModal(true);
+            }}
+          >
+            <svg className="footer-link-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" />
+              <path d="M8 4.75V8l2.25 1.5" />
+            </svg>
+            <span>{t.footerChangelog}</span>
+          </button>
           <a
-            className="footer-github-link"
+            className="footer-link"
             href="https://github.com/Ronandt/sumiuchi"
             target="_blank"
             rel="noopener noreferrer"
           >
-            GitHub
+            <svg className="footer-link-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+            </svg>
+            <span>GitHub</span>
           </a>
-          <span className="footer-meta-sep" aria-hidden="true">·</span>
-          <a className="footer-github-link" href="/privacy.html">
-            Privacy
+          <a className="footer-link" href="/privacy.html">
+            <svg className="footer-link-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 1.75 3 3.75v3.75c0 3.1 2.1 5.65 5 6.75 2.9-1.1 5-3.65 5-6.75V3.75L8 1.75Z" />
+            </svg>
+            <span>Privacy</span>
           </a>
         </span>
       </footer>
@@ -1319,6 +1457,14 @@ export default function App() {
           focusMode={settings.focusMode}
           onToggleFocusMode={() => handleUpdateSettings({ focusMode: !settings.focusMode })}
           onClose={() => setShowInfoModal(false)}
+        />
+      )}
+
+      {changelogModal.mounted && (
+        <ChangelogModal
+          closing={changelogModal.closing}
+          language={settings.language}
+          onClose={() => setShowChangelogModal(false)}
         />
       )}
     </div>

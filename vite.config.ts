@@ -27,7 +27,7 @@ function serveRawKuromojiDict(
 }
 
 //skip kuromoji-dict (~17mb) in precache; cached on first epub import instead
-const PRECACHE_EXCLUDE = [/^kuromoji-dict\//, /^sw\.js$/, /\.map$/, /^_headers$/];
+const PRECACHE_EXCLUDE = [/^kuromoji-dict\//, /^sw\.js$/, /\.map$/, /^_headers$/, /^robots\.txt$/, /^sitemap\.xml$/];
 
 function listFiles(dir: string, base = dir): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

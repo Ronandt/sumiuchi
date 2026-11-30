@@ -42,6 +42,7 @@ interface TypingStageProps {
   isModalOpen: boolean;
   peekTrigger: number;
   onDismissImeWarning: () => void;
+  onSwitchToIme: () => void;
   onImeStart: () => void;
   onImeCommit: (text: string) => void;
   //touch keyboard bridge (romaji mode on phones/tablets)
@@ -74,6 +75,7 @@ export function TypingStage({
   isModalOpen,
   peekTrigger,
   onDismissImeWarning,
+  onSwitchToIme,
   onImeStart,
   onImeCommit,
   onRomajiKey,
@@ -88,6 +90,7 @@ export function TypingStage({
   const t = getUiCopy(settings.language);
   const [errorFlash, setErrorFlash] = useState(false);
   const isImeMode = settings.inputMode === 'ime';
+  const isKanaMode = settings.inputMode === 'kana';
   const imeInputRef = useRef<HTMLInputElement | null>(null);
   const imeComposingRef = useRef(false);
   const [imeComposingText, setImeComposingText] = useState('');
@@ -118,7 +121,7 @@ export function TypingStage({
   }, [engineState.sentence.id, hasStarted]);
 
   const isTouch = useCoarsePointer();
-  const touchBridge = isTouch && !isImeMode;
+  const touchBridge = isTouch && settings.inputMode === 'romaji';
   const touchInputRef = useRef<HTMLInputElement | null>(null);
   const touchSeenRef = useRef('');
   const touchComposingRef = useRef(false);
@@ -153,6 +156,14 @@ export function TypingStage({
     const hadSentinel = el.value.startsWith(TOUCH_SENTINEL);
     const prev = touchSeenRef.current;
     const next = el.value.replace(/\u200B/g, '');
+    //accept mobile jp flick / ime commits right inside romaji mode
+    if (/[^\x00-\x7F]/.test(next)) {
+      if (touchComposingRef.current) return;
+      onImeStart();
+      onImeCommit(next);
+      resetTouchField(el);
+      return;
+    }
     if (!hadSentinel && prev === '' && next === '') {
       onRomajiBackspace();
     } else {
@@ -213,7 +224,7 @@ export function TypingStage({
     [textSegments, engineState.kanaIndex]
   );
 
-  const showLiveBuffer = !settings.showRomaji || isImeMode;
+  const showLiveBuffer = !settings.showRomaji || isImeMode || isKanaMode;
   const typedSegmentKana = activeSegment
     ? engineState.normalizedKana.slice(activeSegment.kanaStart, engineState.kanaIndex)
     : '';
@@ -606,63 +617,6 @@ export function TypingStage({
         />
       )}
 
-      {isImeMode && (
-        <input
-          ref={imeInputRef}
-          type="text"
-          className="ime-hidden-input"
-          aria-label="Japanese IME input"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          onCompositionStart={() => {
-            imeComposingRef.current = true;
-            setImeComposingText('');
-            onImeStart();
-          }}
-          onCompositionUpdate={(e) => {
-            setImeComposingText(e.data || e.currentTarget.value);
-          }}
-          onCompositionEnd={(e) => {
-            imeComposingRef.current = false;
-            const committed = e.currentTarget.value || e.data;
-            e.currentTarget.value = '';
-            setImeComposingText('');
-            if (committed) {
-              onImeCommit(committed);
-            }
-          }}
-          onChange={(e) => {
-            if (imeComposingRef.current || (e.nativeEvent as InputEvent).isComposing) {
-              setImeComposingText(e.currentTarget.value);
-              return;
-            }
-            const val = e.currentTarget.value;
-            if (val) {
-              e.currentTarget.value = '';
-              setImeComposingText('');
-              onImeStart();
-              onImeCommit(val);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (imeComposingRef.current || e.nativeEvent.isComposing) return;
-            if (e.key === 'Tab' || e.key === 'Escape') {
-              e.preventDefault();
-              onRestart();
-              return;
-            }
-            if (e.altKey && e.key === ' ') {
-              e.preventDefault();
-              if (!settings.showKana || !settings.showRomaji) {
-                onTriggerPeek();
-              }
-            }
-          }}
-        />
-      )}
-
       {imeWarning && !isImeMode && (
         <div className="ime-banner" role="alert">
           <span>
@@ -670,13 +624,22 @@ export function TypingStage({
             <strong>{t.imeWarningStrong}</strong>
             {t.imeWarningTail}
           </span>
-          <button
-            type="button"
-            className="ime-banner-close"
-            onClick={onDismissImeWarning}
-          >
-            {t.btnClose}
-          </button>
+          <div className="ime-banner-actions">
+            <button
+              type="button"
+              className="ime-banner-switch"
+              onClick={onSwitchToIme}
+            >
+              {t.btnSwitchToIme}
+            </button>
+            <button
+              type="button"
+              className="ime-banner-close"
+              onClick={onDismissImeWarning}
+            >
+              {t.btnClose}
+            </button>
+          </div>
         </div>
       )}
 
@@ -791,6 +754,62 @@ export function TypingStage({
                 ›
               </span>
               <span className="input-buffer-content">
+                {isImeMode && (
+                  <input
+                    ref={imeInputRef}
+                    type="text"
+                    className="ime-hidden-input"
+                    aria-label="Japanese IME input"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    onCompositionStart={() => {
+                      imeComposingRef.current = true;
+                      setImeComposingText('');
+                      onImeStart();
+                    }}
+                    onCompositionUpdate={(e) => {
+                      setImeComposingText(e.data || e.currentTarget.value);
+                    }}
+                    onCompositionEnd={(e) => {
+                      imeComposingRef.current = false;
+                      const committed = e.currentTarget.value || e.data;
+                      e.currentTarget.value = '';
+                      setImeComposingText('');
+                      if (committed) {
+                        onImeCommit(committed);
+                      }
+                    }}
+                    onChange={(e) => {
+                      if (imeComposingRef.current || (e.nativeEvent as InputEvent).isComposing) {
+                        setImeComposingText(e.currentTarget.value);
+                        return;
+                      }
+                      const val = e.currentTarget.value;
+                      if (val) {
+                        e.currentTarget.value = '';
+                        setImeComposingText('');
+                        onImeStart();
+                        onImeCommit(val);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (imeComposingRef.current || e.nativeEvent.isComposing) return;
+                      if (e.key === 'Tab' || e.key === 'Escape') {
+                        e.preventDefault();
+                        onRestart();
+                        return;
+                      }
+                      if (e.altKey && e.key === ' ') {
+                        e.preventDefault();
+                        if (!settings.showKana || !settings.showRomaji) {
+                          onTriggerPeek();
+                        }
+                      }
+                    }}
+                  />
+                )}
                 {typedSegmentKana && (
                   <span className="input-buffer-kana" lang="ja">
                     {typedSegmentKana}
@@ -924,7 +943,15 @@ export function TypingStage({
         ) : showOnboardingHint && !touchBridge && (
           <div className={`stage-prompt ${hasStarted ? 'is-hidden' : ''}`} aria-hidden={hasStarted}>
             <span className="stage-prompt-dot" aria-hidden="true" />
-            <span>{isImeMode ? t.promptStartIme : t.promptStart}</span>
+            <span>
+              {isImeMode
+                ? settings.strictIme
+                  ? t.promptStartStrictIme
+                  : t.promptStartIme
+                : isKanaMode
+                  ? t.promptStartKana
+                  : t.promptStart}
+            </span>
           </div>
         )}
       </div>

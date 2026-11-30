@@ -6,6 +6,7 @@ import {
   createEngineState,
   normalizeKana,
   processImeInput,
+  processKanaKeystroke,
   processKeystroke,
 } from './typingEngine';
 
@@ -644,6 +645,75 @@ describe('processImeInput (Smart Japanese IME mode)', () => {
     expect(res.mistypedChars).toBe(0);
     expect(res.state.isComplete).toBe(true);
   });
+
+  it('in strict mode, rejects unconverted hiragana and wrong homophones, and requires exact kanji/katakana', () => {
+    const sent = makeSentence('きょうはコーヒーをのんでかえる', '今日はコーヒーを飲んで帰る');
+    const init = createEngineState(sent, false);
+
+    const badKana = processImeInput(init, 'きょう', false, true);
+    expect(badKana.acceptedChars).toBe(0);
+    expect(badKana.mistypedChars).toBe(3);
+    expect(badKana.state.kanaIndex).toBe(0);
+
+    const step1 = processImeInput(badKana.state, '今日は', false, true);
+    expect(step1.mistypedChars).toBe(0);
+    expect(step1.state.kanaIndex).toBe(4);
+
+    const badKatakana = processImeInput(step1.state, 'こーひー', false, true);
+    expect(badKatakana.acceptedChars).toBe(0);
+    expect(badKatakana.mistypedChars).toBe(4);
+    expect(badKatakana.state.kanaIndex).toBe(4);
+
+    const step2 = processImeInput(badKatakana.state, 'コーヒーを飲んで', false, true);
+    expect(step2.mistypedChars).toBe(0);
+
+    const wrongKanji = processImeInput(step2.state, '変える', false, true);
+    expect(wrongKanji.acceptedChars).toBe(0);
+    expect(wrongKanji.mistypedChars).toBe(3);
+    expect(wrongKanji.state.kanaIndex).toBe(step2.state.kanaIndex);
+
+    const done = processImeInput(wrongKanji.state, '帰る', false, true);
+    expect(done.mistypedChars).toBe(0);
+    expect(done.completedSentence).toBe(true);
+    expect(done.state.isComplete).toBe(true);
+  });
+
+  it('in strict mode, allows char-by-char same-script digrams and full/half-width alnum', () => {
+    const digramSent = makeSentence('しゃしんシャツ', 'しゃしんシャツ');
+    let state = createEngineState(digramSent, false);
+
+    let res = processImeInput(state, 'し', false, true);
+    expect(res.acceptedChars).toBe(1);
+    expect(res.mistypedChars).toBe(0);
+    state = res.state;
+
+    res = processImeInput(state, 'ゃしん', false, true);
+    expect(res.mistypedChars).toBe(0);
+    state = res.state;
+
+    const crossScript = processImeInput(state, 'し', false, true);
+    expect(crossScript.acceptedChars).toBe(0);
+    expect(crossScript.mistypedChars).toBe(1);
+
+    res = processImeInput(state, 'シ', false, true);
+    expect(res.acceptedChars).toBe(1);
+    expect(res.mistypedChars).toBe(0);
+    state = res.state;
+
+    res = processImeInput(state, 'ャツ', false, true);
+    expect(res.mistypedChars).toBe(0);
+    expect(res.completedSentence).toBe(true);
+
+    const alnumSent = makeSentence('2025ねんロックバンド', '2025年ロック・バンド');
+    const alnumRes = processImeInput(
+      createEngineState(alnumSent, false),
+      '２０２５年ロック・バンド',
+      false,
+      true,
+    );
+    expect(alnumRes.mistypedChars).toBe(0);
+    expect(alnumRes.completedSentence).toBe(true);
+  });
 });
 
 describe('alternate readings', () => {
@@ -736,5 +806,89 @@ describe('alternate readings', () => {
     const hontoAlt = processImeInput(createEngineState(hontou, false), 'ほんとに', false);
     expect(hontoAlt.mistypedChars).toBe(0);
     expect(hontoAlt.completedSentence).toBe(true);
+  });
+});
+
+describe('direct JIS Kana input (processKanaKeystroke)', () => {
+  it('types base kana, shifted small kana, dakuten/handakuten, ー, ろ, and punctuation', () => {
+    const sent = makeSentence('がっこう、コーヒーをぱっとろ。', '学校、コーヒーをぱっとろ。');
+    let state = createEngineState(sent, true);
+
+    const sequence: Array<[string, boolean, string]> = [
+      // が = か + ゛
+      ['KeyT', false, 't'],
+      ['BracketLeft', false, '@'],
+      // っ
+      ['KeyZ', true, 'Z'],
+      // こう
+      ['KeyB', false, 'b'],
+      ['Digit4', false, '4'],
+      // 、
+      ['Comma', true, '<'],
+      // コーヒー
+      ['KeyB', false, 'b'],
+      ['IntlYen', false, '\\'],
+      ['KeyV', false, 'v'],
+      ['IntlYen', false, '\\'],
+      // を
+      ['Digit0', true, ')'],
+      // ぱ = は + ゜
+      ['KeyF', false, 'f'],
+      ['BracketRight', false, '['],
+      // っとろ。
+      ['KeyZ', true, 'Z'],
+      ['KeyS', false, 's'],
+      ['IntlRo', false, '\\'],
+      ['Period', true, '>'],
+    ];
+
+    for (const [code, shift, key] of sequence) {
+      const res = processKanaKeystroke(state, code, shift, key);
+      expect(res.accepted, `${code} shift=${shift}`).toBe(true);
+      expect(res.ignored).toBe(false);
+      state = res.state;
+    }
+
+    expect(state.isComplete).toBe(true);
+    expect(state.mistypes).toBe(0);
+  });
+
+  it('tracks pending base kana before dakuten and clears it on Backspace', () => {
+    let state = createEngineState(makeSentence('が'), false);
+    const step1 = processKanaKeystroke(state, 'KeyT', false, 't');
+    expect(step1.accepted).toBe(true);
+    expect(step1.state.pendingRomaji).toBe('か');
+    expect(step1.state.kanaIndex).toBe(0);
+
+    const wrongMark = processKanaKeystroke(step1.state, 'BracketRight', false, '[');
+    expect(wrongMark.accepted).toBe(false);
+    expect(wrongMark.state.mistypes).toBe(1);
+    expect(wrongMark.state.lastMistypedKey).toBe('゜');
+
+    const cleared = clearPendingRomaji(wrongMark.state);
+    expect(cleared.pendingRomaji).toBe('');
+
+    state = processKanaKeystroke(cleared, 'KeyT', false, 't').state;
+    const done = processKanaKeystroke(state, 'BracketLeft', false, '@');
+    expect(done.accepted).toBe(true);
+    expect(done.completedSentence).toBe(true);
+  });
+
+  it('supports alternate readings and direct kana / ASCII digits in JIS Kana mode', () => {
+    let state = createEngineState(makeSentence('よい', '良い'), false);
+    state = processKanaKeystroke(state, 'KeyE', false, 'e').state;
+    const done = processKanaKeystroke(state, 'KeyE', false, 'e');
+    expect(done.accepted).toBe(true);
+    expect(done.completedSentence).toBe(true);
+
+    let numState = createEngineState(makeSentence('2025が', '2025が'), false);
+    for (const d of ['2', '0', '2', '5']) {
+      const r = processKanaKeystroke(numState, `Digit${d}`, false, d);
+      expect(r.accepted).toBe(true);
+      numState = r.state;
+    }
+    const direct = processKanaKeystroke(numState, 'Unidentified', false, 'が');
+    expect(direct.accepted).toBe(true);
+    expect(direct.completedSentence).toBe(true);
   });
 });

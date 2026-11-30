@@ -38,6 +38,15 @@ describe('isUncommonKanji (JIS Level 1 = common)', () => {
     expect(classifySentence('嬉しい知らせを貰った。').difficulty).toBeLessThanOrEqual(2);
     expect(classifySentence('綺羅星のごとく現れた。').difficulty).toBeGreaterThanOrEqual(4);
   });
+
+  it('floors familiar literary non-Jōyō words at Lv.3 without bumping them to Lv.5', () => {
+    const haikyo = classifySentence('海岸にある廃墟で、クライマックスの舞台となる地下室の撮影が行われた。');
+    expect(haikyo.difficulty).toBe(3);
+    expect(haikyo.category).toBe('literature');
+    // even a short light sentence with 廃墟 or 罠 never drops into Everyday (Lv.1-2)
+    expect(classifySentence('古い廃墟だった。').difficulty).toBe(3);
+    expect(classifySentence('それは罠だ。').difficulty).toBe(3);
+  });
 });
 
 describe('classifySentence matches scripts/extract-corpus.py', () => {

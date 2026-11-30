@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   focusMode: true,
   wordLevel: 'all',
   inputMode: 'romaji',
+  strictIme: false,
   mixCustomIntoAll: false,
 };
 
@@ -78,7 +79,10 @@ export function loadSettings(): UserSettings {
         parsed.wordLevel === 'hard'
           ? parsed.wordLevel
           : 'all',
-      inputMode: parsed.inputMode === 'ime' ? 'ime' : 'romaji',
+      inputMode:
+        parsed.inputMode === 'ime' || parsed.inputMode === 'kana' ? parsed.inputMode : 'romaji',
+      strictIme:
+        typeof parsed.strictIme === 'boolean' ? parsed.strictIme : DEFAULT_SETTINGS.strictIme,
       mixCustomIntoAll:
         typeof parsed.mixCustomIntoAll === 'boolean'
           ? parsed.mixCustomIntoAll

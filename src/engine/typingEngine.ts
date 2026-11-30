@@ -5,6 +5,7 @@ import {
   getSingleKanaRomaji,
 } from './romajiTable';
 import { alignTextToKana } from './textAlignment';
+import { KANA_DAKUTEN_DECOMPOSE, mapJisKanaCode } from './jisKanaTable';
 
 const SOKUON_EXPLICIT_ROMAJI = ['xtu', 'ltu', 'xtsu', 'ltsu'] as const;
 const N_EXPLICIT_ROMAJI = ['nn', "n'", 'xn'] as const;
@@ -697,6 +698,204 @@ export function processKeystroke(
   };
 }
 
+function isDirectKanaChar(ch: string): boolean {
+  if (ch.length !== 1) return false;
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 0x3041 && code <= 0x3096) ||
+    (code >= 0x30a1 && code <= 0x30f6) ||
+    ch === 'ー' ||
+    ch === '゛' ||
+    ch === '゜' ||
+    ch === '、' ||
+    ch === '。' ||
+    ch === '「' ||
+    ch === '」' ||
+    ch === '！' ||
+    ch === '？'
+  );
+}
+
+function resolveTypedKana(
+  target: string,
+  code: string,
+  shiftKey: boolean,
+  rawKey: string,
+): string | null {
+  if (isDirectKanaChar(rawKey)) {
+    return normalizeKana(rawKey, true);
+  }
+  //allow ！ ？ via shift+ when targeted
+  if (target === '！' && ((shiftKey && code === 'Digit1') || rawKey === '!')) {
+    return '！';
+  }
+  if (target === '？' && ((shiftKey && code === 'Slash') || rawKey === '?')) {
+    return '？';
+  }
+  if (/^[0-9a-z]$/.test(target) && rawKey.length === 1 && rawKey.toLowerCase() === target) {
+    return target;
+  }
+  return mapJisKanaCode(code, shiftKey);
+}
+
+function tryAdvanceKana(
+  normalizedKana: string,
+  kanaIndex: number,
+  pendingKana: string,
+  code: string,
+  shiftKey: boolean,
+  rawKey: string,
+): AdvanceResult {
+  if (kanaIndex >= normalizedKana.length) {
+    return { accepted: false, kanaIndex, pendingRomaji: pendingKana, committedRomaji: '' };
+  }
+
+  const target = normalizedKana[kanaIndex];
+  const typed = resolveTypedKana(target, code, shiftKey, rawKey);
+  if (!typed) {
+    return { accepted: false, kanaIndex, pendingRomaji: pendingKana, committedRomaji: '' };
+  }
+
+  const decomp = KANA_DAKUTEN_DECOMPOSE[target];
+
+  if (pendingKana.length > 0) {
+    if (decomp && pendingKana === decomp[0] && typed === decomp[1]) {
+      return {
+        accepted: true,
+        kanaIndex: kanaIndex + 1,
+        pendingRomaji: '',
+        committedRomaji: target,
+      };
+    }
+    return { accepted: false, kanaIndex, pendingRomaji: pendingKana, committedRomaji: '' };
+  }
+
+  if (typed === target || (target === 'ゎ' && typed === 'わ')) {
+    return {
+      accepted: true,
+      kanaIndex: kanaIndex + 1,
+      pendingRomaji: '',
+      committedRomaji: target,
+    };
+  }
+
+  if (decomp && typed === decomp[0]) {
+    return {
+      accepted: true,
+      kanaIndex,
+      pendingRomaji: decomp[0],
+      committedRomaji: '',
+    };
+  }
+
+  return { accepted: false, kanaIndex, pendingRomaji: pendingKana, committedRomaji: '' };
+}
+
+export function processKanaKeystroke(
+  state: EngineState,
+  code: string,
+  shiftKey: boolean,
+  rawKey: string,
+): { state: EngineState; accepted: boolean; completedSentence: boolean; ignored: boolean } {
+  if (state.isComplete) {
+    return { state, accepted: false, completedSentence: false, ignored: true };
+  }
+
+  const target = state.normalizedKana[state.kanaIndex] ?? '';
+  const mapped = resolveTypedKana(target, code, shiftKey, rawKey);
+  if (!mapped && rawKey.length !== 1) {
+    return { state, accepted: false, completedSentence: false, ignored: true };
+  }
+
+  let activeKana = state.normalizedKana;
+  let result = tryAdvanceKana(
+    activeKana,
+    state.kanaIndex,
+    state.pendingRomaji,
+    code,
+    shiftKey,
+    rawKey,
+  );
+
+  if (!result.accepted) {
+    const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(state.normalizedKana);
+    const candidates = getAlternateKanaCandidates(
+      state.sentence.text,
+      state.normalizedKana,
+      state.kanaIndex,
+      includePunctuation,
+    );
+    for (const cand of candidates) {
+      const attempt = tryAdvanceKana(
+        cand.swappedKana,
+        state.kanaIndex,
+        state.pendingRomaji,
+        code,
+        shiftKey,
+        rawKey,
+      );
+      if (attempt.accepted) {
+        activeKana = cand.swappedKana;
+        result = attempt;
+        break;
+      }
+    }
+  }
+
+  if (result.accepted) {
+    const newStreak = state.streak + 1;
+    const newMaxStreak = Math.max(state.maxStreak, newStreak);
+    const isComplete = result.kanaIndex >= activeKana.length;
+    const newCompletedRomaji = state.completedRomaji + result.committedRomaji;
+    const remainingRomajiHint = isComplete
+      ? ''
+      : computeRemainingRomajiHint(activeKana, result.kanaIndex, '');
+
+    const nextState: EngineState = {
+      ...state,
+      normalizedKana: activeKana,
+      kanaIndex: result.kanaIndex,
+      pendingRomaji: result.pendingRomaji,
+      completedRomaji: newCompletedRomaji,
+      remainingRomajiHint,
+      correctKeystrokes: state.correctKeystrokes + 1,
+      streak: newStreak,
+      maxStreak: newMaxStreak,
+      lastMistypedKey: null,
+      isComplete,
+    };
+
+    return {
+      state: nextState,
+      accepted: true,
+      completedSentence: isComplete,
+      ignored: false,
+    };
+  }
+
+  const token = getCurrentKanaToken(state.normalizedKana, state.kanaIndex);
+  const nextMistypedKana: Record<string, number> = { ...state.mistypedKana };
+  if (token) {
+    nextMistypedKana[token] = (nextMistypedKana[token] ?? 0) + 1;
+  }
+
+  const nextState: EngineState = {
+    ...state,
+    mistypes: state.mistypes + 1,
+    streak: 0,
+    mistypedKana: nextMistypedKana,
+    lastErrorAt: Date.now(),
+    lastMistypedKey: mapped ?? rawKey,
+  };
+
+  return {
+    state: nextState,
+    accepted: false,
+    completedSentence: false,
+    ignored: false,
+  };
+}
+
 //clears pendingRomaji on backspace without counting a mistype
 export function clearPendingRomaji(state: EngineState): EngineState {
   if (state.pendingRomaji.length === 0 && state.lastMistypedKey === null) {
@@ -723,11 +922,31 @@ function getCanonicalRomajiSpan(normalizedKana: string, start: number, end: numb
   return computeCanonicalTail(normalizedKana.slice(start, end), 0);
 }
 
+function normalizeStrictSurface(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xff10 && code <= 0xff19) {
+      out += String.fromCharCode(code - 0xfee0);
+    } else if (code >= 0xff21 && code <= 0xff3a) {
+      out += String.fromCharCode(code - 0xfee0 + 32);
+    } else if (code >= 0xff41 && code <= 0xff5a) {
+      out += String.fromCharCode(code - 0xfee0);
+    } else if (code >= 0x41 && code <= 0x5a) {
+      out += String.fromCharCode(code + 32);
+    } else {
+      out += text[i];
+    }
+  }
+  return out;
+}
+
 //scores an ime commit and credits canonical romaji keystrokes so kpm stays comparable
 export function processImeInput(
   state: EngineState,
   committedText: string,
   includePunctuation: boolean,
+  strict = false,
 ): { state: EngineState; acceptedChars: number; mistypedChars: number; completedSentence: boolean } {
   if (state.isComplete || committedText.length === 0) {
     return { state, acceptedChars: 0, mistypedChars: 0, completedSentence: false };
@@ -753,8 +972,8 @@ export function processImeInput(
   while (offset < committedText.length && kanaIndex < normalizedKana.length) {
     const ch = committedText[offset];
 
-    //skip spaces (including full-width spaces etc in words mode)
-    if (ch === ' ' || ch === '\u3000' || /\s/.test(ch)) {
+    //skip spaces and display-only ・ (including full-width spaces etc in words mode)
+    if (ch === ' ' || ch === '\u3000' || ch === '・' || /\s/.test(ch)) {
       offset++;
       continue;
     }
@@ -769,73 +988,102 @@ export function processImeInput(
 
     //kanji / surface match
     const activeSeg = segments.find(
-      (s) => s.kanaStart === kanaIndex && s.kanaEnd > s.kanaStart,
+      (s) => s.kanaEnd > s.kanaStart && kanaIndex >= s.kanaStart && kanaIndex < s.kanaEnd,
     );
-    if (activeSeg && committedText.startsWith(activeSeg.text, offset)) {
-      const nextKanaIndex = activeSeg.kanaEnd;
-      const romajiChunk = getCanonicalRomajiSpan(normalizedKana, kanaIndex, nextKanaIndex);
-      correctKeystrokes += romajiChunk.length;
-      streak += romajiChunk.length;
-      maxStreak = Math.max(maxStreak, streak);
-      completedRomaji += romajiChunk;
-      lastMistypedKey = null;
+    if (activeSeg && activeSeg.kanaStart === kanaIndex) {
+      const segLen = activeSeg.text.length;
+      const slice = committedText.slice(offset, offset + segLen);
+      if (
+        slice.length === segLen &&
+        normalizeStrictSurface(slice) === normalizeStrictSurface(activeSeg.text)
+      ) {
+        const nextKanaIndex = activeSeg.kanaEnd;
+        const romajiChunk = getCanonicalRomajiSpan(normalizedKana, kanaIndex, nextKanaIndex);
+        correctKeystrokes += romajiChunk.length;
+        streak += romajiChunk.length;
+        maxStreak = Math.max(maxStreak, streak);
+        completedRomaji += romajiChunk;
+        lastMistypedKey = null;
 
-      kanaIndex = nextKanaIndex;
-      offset += activeSeg.text.length;
-      acceptedChars += activeSeg.text.length;
-      continue;
+        kanaIndex = nextKanaIndex;
+        offset += segLen;
+        acceptedChars += segLen;
+        continue;
+      }
     }
 
-    const altCandidates = getAlternateKanaCandidates(
-      state.sentence.text,
-      normalizedKana,
-      kanaIndex,
-      includePunctuation,
-      segments,
-    );
-    if (altCandidates.length > 0) {
-      const restNorm = normalizeKana(committedText.slice(offset), includePunctuation);
-      const altMatch = altCandidates.find(
-        (c) =>
-          !restNorm.startsWith(c.currentRemaining) &&
-          restNorm.startsWith(c.altRemaining),
+    if (strict) {
+      if (
+        activeSeg &&
+        activeSeg.kind === 'kana' &&
+        activeSeg.text.length === activeSeg.kanaEnd - activeSeg.kanaStart &&
+        ch === activeSeg.text[kanaIndex - activeSeg.kanaStart]
+      ) {
+        const nextKanaIndex = kanaIndex + 1;
+        const romajiChunk = getCanonicalRomajiSpan(normalizedKana, kanaIndex, nextKanaIndex);
+        correctKeystrokes += romajiChunk.length;
+        streak += romajiChunk.length;
+        maxStreak = Math.max(maxStreak, streak);
+        completedRomaji += romajiChunk;
+        lastMistypedKey = null;
+
+        kanaIndex = nextKanaIndex;
+        offset += 1;
+        acceptedChars += 1;
+        continue;
+      }
+    } else {
+      const altCandidates = getAlternateKanaCandidates(
+        state.sentence.text,
+        normalizedKana,
+        kanaIndex,
+        includePunctuation,
+        segments,
       );
-      if (altMatch) {
-        normalizedKana = altMatch.swappedKana;
-        segments = alignTextToKana(state.sentence.text, normalizedKana, includePunctuation);
+      if (altCandidates.length > 0) {
+        const restNorm = normalizeKana(committedText.slice(offset), includePunctuation);
+        const altMatch = altCandidates.find(
+          (c) =>
+            !restNorm.startsWith(c.currentRemaining) &&
+            restNorm.startsWith(c.altRemaining),
+        );
+        if (altMatch) {
+          normalizedKana = altMatch.swappedKana;
+          segments = alignTextToKana(state.sentence.text, normalizedKana, includePunctuation);
+        }
       }
-    }
 
-    //greedy kana match
-    let rawLen = 0;
-    let matchedKanaLen = 0;
-    while (offset + rawLen < committedText.length) {
-      const c = committedText[offset + rawLen];
-      if (c === ' ' || c === '\u3000' || /\s/.test(c)) break;
-      if (!includePunctuation) {
-        JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
-        if (JAPANESE_PUNCTUATION_REGEX.test(c)) break;
+      //greedy kana match
+      let rawLen = 0;
+      let matchedKanaLen = 0;
+      while (offset + rawLen < committedText.length) {
+        const c = committedText[offset + rawLen];
+        if (c === ' ' || c === '\u3000' || c === '・' || /\s/.test(c)) break;
+        if (!includePunctuation) {
+          JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
+          if (JAPANESE_PUNCTUATION_REGEX.test(c)) break;
+        }
+        const normC = normalizeKana(c, includePunctuation);
+        if (normC.length === 0) break;
+        if (!normalizedKana.startsWith(normC, kanaIndex + matchedKanaLen)) break;
+        rawLen += 1;
+        matchedKanaLen += normC.length;
       }
-      const normC = normalizeKana(c, includePunctuation);
-      if (normC.length === 0) break;
-      if (!normalizedKana.startsWith(normC, kanaIndex + matchedKanaLen)) break;
-      rawLen += 1;
-      matchedKanaLen += normC.length;
-    }
 
-    if (rawLen > 0 && matchedKanaLen > 0) {
-      const nextKanaIndex = kanaIndex + matchedKanaLen;
-      const romajiChunk = getCanonicalRomajiSpan(normalizedKana, kanaIndex, nextKanaIndex);
-      correctKeystrokes += romajiChunk.length;
-      streak += romajiChunk.length;
-      maxStreak = Math.max(maxStreak, streak);
-      completedRomaji += romajiChunk;
-      lastMistypedKey = null;
+      if (rawLen > 0 && matchedKanaLen > 0) {
+        const nextKanaIndex = kanaIndex + matchedKanaLen;
+        const romajiChunk = getCanonicalRomajiSpan(normalizedKana, kanaIndex, nextKanaIndex);
+        correctKeystrokes += romajiChunk.length;
+        streak += romajiChunk.length;
+        maxStreak = Math.max(maxStreak, streak);
+        completedRomaji += romajiChunk;
+        lastMistypedKey = null;
 
-      kanaIndex = nextKanaIndex;
-      offset += rawLen;
-      acceptedChars += rawLen;
-      continue;
+        kanaIndex = nextKanaIndex;
+        offset += rawLen;
+        acceptedChars += rawLen;
+        continue;
+      }
     }
 
     //mismatch -> count error and move past so we don't get stuck

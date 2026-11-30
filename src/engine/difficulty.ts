@@ -74,6 +74,10 @@ export interface SentenceClassification {
 const COMMON_NON_JOYO_WORD_RE =
   /綺麗|完璧|沢山|嬉し|可愛|貰[うわいえっ]|喋[るらりれっ]|濡[れら]/g;
 
+//familiar modern words using jis-2 kanji: not rare enough for lv.5/6, but floored at lv.3
+const LITERARY_NON_JOYO_WORD_RE =
+  /廃墟|罠|驚愕|頷[くきけい]|蜘蛛|皺|唸[るらりれっ]|曖昧/g;
+
 export function classifySentence(
   plain: string,
   rubyCount = 0,
@@ -87,7 +91,12 @@ export function classifySentence(
   const kanjiRatio = kanjiCnt / Math.max(1, length);
   const kataCnt = chars.filter((c) => KATAKANA_RE.test(c)).length;
 
-  let nonNamePlain = plain.replace(COMMON_NON_JOYO_WORD_RE, '');
+  LITERARY_NON_JOYO_WORD_RE.lastIndex = 0;
+  const hasLiteraryNonJoyo = LITERARY_NON_JOYO_WORD_RE.test(plain);
+
+  let nonNamePlain = plain
+    .replace(COMMON_NON_JOYO_WORD_RE, '')
+    .replace(LITERARY_NON_JOYO_WORD_RE, '');
   if (nameWords && nameWords.length > 0) {
     for (const nw of nameWords) {
       nonNamePlain = nonNamePlain.split(nw).join('');
@@ -107,6 +116,7 @@ export function classifySentence(
   } else if (kanjiRatio >= 0.45 && kanjiCnt >= 12 && midPlusKanjiCnt >= 10) {
     diff = 4;
   } else if (
+    !hasLiteraryNonJoyo &&
     kanjiRatio <= 0.22 &&
     kanjiCnt <= 6 &&
     length <= 32 &&
@@ -114,7 +124,13 @@ export function classifySentence(
     rubyCount === 0
   ) {
     diff = 1;
-  } else if (kanjiRatio <= 0.3 && kanjiCnt <= 10 && length <= 44 && rubyCount === 0) {
+  } else if (
+    !hasLiteraryNonJoyo &&
+    kanjiRatio <= 0.3 &&
+    kanjiCnt <= 10 &&
+    length <= 44 &&
+    rubyCount === 0
+  ) {
     diff = 2;
   } else {
     diff = 3;

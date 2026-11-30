@@ -53,13 +53,15 @@ describe('category id migration (news/hard/abyss → popular/advanced/esoteric)'
 describe('default settings', () => {
   beforeEach(() => store.clear());
 
-  it('defaults showKana, showRomaji, and mixCustomIntoAll to false', () => {
+  it('defaults showKana, showRomaji, strictIme, and mixCustomIntoAll to false', () => {
     expect(DEFAULT_SETTINGS.showKana).toBe(false);
     expect(DEFAULT_SETTINGS.showRomaji).toBe(false);
+    expect(DEFAULT_SETTINGS.strictIme).toBe(false);
     expect(DEFAULT_SETTINGS.mixCustomIntoAll).toBe(false);
     const loaded = loadSettings();
     expect(loaded.showKana).toBe(false);
     expect(loaded.showRomaji).toBe(false);
+    expect(loaded.strictIme).toBe(false);
     expect(loaded.mixCustomIntoAll).toBe(false);
   });
 });

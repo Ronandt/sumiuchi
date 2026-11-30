@@ -3,11 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>墨打 Sumiuchi | Japanese Typing</title>
+    <title>墨打 Sumiuchi — Japanese Typing Practice &amp; Test</title>
     <meta
       name="description"
-      content="Japanese typing practice with real sentences from native books and Wikipedia. Type in romaji, no IME needed. Free, no account, works offline."
+      content="Free Japanese typing practice and speed test with real sentences from native books and Wikipedia. Type in romaji (no IME needed), JIS kana, or Japanese IME with optional furigana and EPUB import. Works offline."
     />
+    <link rel="canonical" href="__SITE_URL__/" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "墨打 Sumiuchi",
+        "alternateName": "Sumiuchi",
+        "url": "__SITE_URL__/",
+        "description": "Free client-side Japanese typing practice with native sentences, romaji (no IME), JIS kana, Japanese IME, furigana controls, and local EPUB import.",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Any",
+        "inLanguage": ["ja", "en"],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
 
     <!--og / twitter previews; SITE_URL gets swapped in at build time-->
     <meta property="og:type" content="website" />
@@ -32,11 +52,9 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='13' fill='%23c8302a'/%3E%3Ctext x='32' y='34' dominant-baseline='central' text-anchor='middle' fill='%23fffaf5' font-family='sans-serif' font-size='40' font-weight='700'%3E%E5%A2%A8%3C/text%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -45,7 +63,19 @@
     />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <noscript>
+        <main>
+          <h1>墨打 Sumiuchi — Japanese Typing Practice &amp; Test</h1>
+          <p>
+            Practice typing real native Japanese sentences from novels, essays, and Wikipedia — from
+            beginner kana (Lv.0) to literary and rare kanji (Lv.6). Supports direct romaji (no OS
+            IME needed), JIS kana, and Japanese IME with strict kanji conversion, customizable
+            furigana, and local EPUB import.
+          </p>
+        </main>
+      </noscript>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -233,6 +233,12 @@ export function InfoModal({
                   </div>
                   <div className="editorial-shortcut-row">
                     <span className="editorial-shortcut-keys">
+                      <span className="kbd">Alt+F</span>
+                    </span>
+                    <span className="info-row-desc">{t.infoShortcutFurigana}</span>
+                  </div>
+                  <div className="editorial-shortcut-row">
+                    <span className="editorial-shortcut-keys">
                       <span className="kbd">Backspace</span>
                     </span>
                     <span className="info-row-desc">{t.infoShortcutClear}</span>
