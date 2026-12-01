@@ -290,7 +290,7 @@ const JA_COPY: UiCopy = {
   tapToTypeLabel: 'ローマ字入力',
   btnRestart: 'やり直す',
   btnSkip: 'スキップ',
-  btnFinishEndless: '終了して結果を見る',
+  btnFinishEndless: '終了',
   peekReadingLabel: '読み',
   peekInputLabel: '入力',
   peekHintForReading: 'で読み',

@@ -1045,14 +1045,19 @@ export function TypingStage({
           <button type="button" className="quiet-action" onClick={onSkip}>
             {t.btnSkip}
           </button>
+          {mode.type === 'endless' && (
+            <>
+              <span className="stage-action-sep" aria-hidden="true">·</span>
+              {/*visible up front so people know how to end*/}
+              <button type="button" className="quiet-action" onClick={onFinishEndless} disabled={!hasStarted}>
+                <span>{t.btnFinishEndless}</span>
+                <span className="kbd-group">
+                  <span className="kbd">Ctrl+Enter</span>
+                </span>
+              </button>
+            </>
+          )}
         </div>
-
-        {mode.type === 'endless' && hasStarted && (
-          <button type="button" className="quiet-action quiet-action-strong" onClick={onFinishEndless}>
-            <span>{t.btnFinishEndless}</span>
-            <span className="kbd">Ctrl+Enter</span>
-          </button>
-        )}
       </div>
 
       {!isSingleSprint && !isFlowMode && nextSentence && (

@@ -1458,9 +1458,10 @@ button:focus-visible {
   color: var(--text-primary);
 }
 
-.quiet-action-strong {
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-strong);
+.quiet-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+  color: var(--text-muted);
 }
 
 /*stage actions & next preview*/
