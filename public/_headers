@@ -6,10 +6,6 @@
   ! Content-Encoding
   Cache-Control: public, max-age=31536000, immutable
 
-#content-hashed vite bundles
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
-
 #service worker must always re-check so new deploys reach installed apps
 /sw.js
   Cache-Control: no-cache
