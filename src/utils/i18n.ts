@@ -534,7 +534,7 @@ const EN_COPY: UiCopy = {
   btnSwitchToIme: 'Switch to JP IME',
   btnClose: 'Close',
   hudSentencesUnit: 'lines',
-  promptStart: 'Start typing in romaji, no IME needed — Space peeks readings, Alt+F toggles all furigana.',
+  promptStart: 'Start typing in romaji, no IME needed. Space peeks readings, Alt+F toggles all furigana.',
   promptStartKana: 'Start typing with JIS Kana layout, no OS IME needed.',
   promptStartIme: 'Start typing with your Japanese IME (kanji and hiragana both work).',
   promptStartStrictIme: 'Start typing with your Japanese IME (exact kanji & katakana required).',
