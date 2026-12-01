@@ -140,11 +140,8 @@ export function TypingStage({
     touchSeenRef.current = '';
   };
 
-  const focusTouchInput = () => {
-    const el = touchInputRef.current;
+  const scrollStageAboveKeyboard = (el: HTMLElement | null) => {
     if (!el) return;
-    if (!el.value) resetTouchField(el);
-    el.focus({ preventScroll: true });
     window.setTimeout(() => {
       const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       el.closest('.typing-stage')?.scrollIntoView({
@@ -152,6 +149,14 @@ export function TypingStage({
         behavior: reduceMotion ? 'auto' : 'smooth',
       });
     }, 300);
+  };
+
+  const focusTouchInput = () => {
+    const el = touchInputRef.current;
+    if (!el) return;
+    if (!el.value) resetTouchField(el);
+    el.focus({ preventScroll: true });
+    scrollStageAboveKeyboard(el);
   };
 
   const syncTouchInput = (el: HTMLInputElement, isComposingEvent?: boolean) => {
@@ -610,7 +615,7 @@ export function TypingStage({
 
   return (
     <section
-      className={`typing-stage ${touchBridge && touchFocused ? 'is-touch-typing' : ''}`}
+      className={`typing-stage ${isTouch && touchFocused ? 'is-touch-typing' : ''}`}
       aria-label="Typing stage"
       onClick={(e) => {
         if (isModalOpen) return;
@@ -621,7 +626,10 @@ export function TypingStage({
           return;
         }
         if (!isImeMode) return;
-        imeInputRef.current?.focus({ preventScroll: true });
+        const el = imeInputRef.current;
+        if (!el) return;
+        el.focus({ preventScroll: true });
+        if (isTouch) scrollStageAboveKeyboard(el);
       }}
     >
       {touchBridge && (
@@ -816,6 +824,18 @@ export function TypingStage({
                     autoCorrect="off"
                     autoCapitalize="off"
                     spellCheck={false}
+                    onFocus={(e) => {
+                      if (isTouch) {
+                        setTouchFocused(true);
+                        scrollStageAboveKeyboard(e.currentTarget);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (isTouch) {
+                        setTouchFocused(false);
+                        onTouchKeyboardClosed();
+                      }
+                    }}
                     onCompositionStart={() => {
                       imeComposingRef.current = true;
                       setImeComposingText('');
