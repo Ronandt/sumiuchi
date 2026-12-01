@@ -190,9 +190,9 @@ function buildQueue(
     return out;
   }
   return balancedShuffle(pool, {
-    maxConsecutiveLevel: 2,
+    maxConsecutiveLevel: category === 'popular' ? 4 : 2,
     initialRecentLevels,
-    levelWeights: category === 'popular' ? { 3: 0.65 } : undefined,
+    levelWeights: category === 'popular' ? { 3: 0.35 } : undefined,
   });
 }
 
@@ -406,9 +406,9 @@ export default function App() {
       const remaining = balancedShuffle(
         validPool.filter((s) => !keptTexts.has(s.text)),
         {
-          maxConsecutiveLevel: 2,
+          maxConsecutiveLevel: category === 'popular' ? 4 : 2,
           initialRecentLevels: kept.slice(-2).map((s) => s.difficulty),
-          levelWeights: category === 'popular' ? { 3: 0.65 } : undefined,
+          levelWeights: category === 'popular' ? { 3: 0.35 } : undefined,
         }
       );
 
