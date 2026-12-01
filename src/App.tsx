@@ -1007,8 +1007,9 @@ export default function App() {
       if (finishedRef.current) return;
 
       if (
-        (e.ctrlKey || e.metaKey) &&
+        (e.shiftKey || e.ctrlKey || e.metaKey) &&
         e.key === 'Enter' &&
+        !e.isComposing &&
         mode.type === 'endless' &&
         hasStarted
       ) {

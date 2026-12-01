@@ -1037,13 +1037,7 @@ export function TypingStage({
             <span>{t.btnRestart}</span>
             <span className="kbd-group">
               <span className="kbd">Tab</span>
-              <span className="kbd-sep" aria-hidden="true">/</span>
-              <span className="kbd">Esc</span>
             </span>
-          </button>
-          <span className="stage-action-sep" aria-hidden="true">·</span>
-          <button type="button" className="quiet-action" onClick={onSkip}>
-            {t.btnSkip}
           </button>
           {mode.type === 'endless' && (
             <>
@@ -1052,11 +1046,15 @@ export function TypingStage({
               <button type="button" className="quiet-action" onClick={onFinishEndless} disabled={!hasStarted}>
                 <span>{t.btnFinishEndless}</span>
                 <span className="kbd-group">
-                  <span className="kbd">Ctrl+Enter</span>
+                  <span className="kbd">Shift+Enter</span>
                 </span>
               </button>
             </>
           )}
+          <span className="stage-action-sep" aria-hidden="true">·</span>
+          <button type="button" className="quiet-action" onClick={onSkip}>
+            {t.btnSkip}
+          </button>
         </div>
       </div>
 
