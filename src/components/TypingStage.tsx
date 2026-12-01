@@ -326,7 +326,7 @@ export function TypingStage({
 
     if (showRuby) {
       return (
-        <ruby
+        <span
           key={key}
           className={`${cls} sentence-ruby ${isPeeked ? 'is-peek' : ''}`}
           data-seg-kind={seg.kind}
@@ -336,8 +336,10 @@ export function TypingStage({
           {...anchorProps}
         >
           <span className="sentence-ruby-base">{seg.text}</span>
-          <rt className="sentence-rt">{seg.reading}</rt>
-        </ruby>
+          <span className="sentence-rt" aria-hidden="true">
+            {seg.reading}
+          </span>
+        </span>
       );
     }
 

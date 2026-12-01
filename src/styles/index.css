@@ -966,10 +966,10 @@ button:focus-visible {
 
 .sentence-rt {
   position: absolute;
-  bottom: 100%;
+  display: block;
+  bottom: calc(100% + 2px);
   left: 50%;
   transform: translateX(-50%);
-  margin-bottom: 2px;
   white-space: nowrap;
   pointer-events: none;
   font-family: var(--font-sans);
