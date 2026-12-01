@@ -1,24 +1,21 @@
-# ==============================================================================
-# 墨打 (Sumiuchi) — .gitignore
-# ==============================================================================
 
-# 1. Dependencies & Build Output (regenerated via `npm install` and `npm run build`)
+# 1.depedencies and build artefacts
 node_modules/
 dist/
 *.tsbuildinfo
 
-# 2. Python Cache (from running `scripts/extract-corpus.py`)
+# 2.py cache
 scripts/__pycache__/
 *.pyc
 .venv/
 venv/
 
-# 3. Environment & Local Secrets (none used currently, safe default)
+# 3.env&secrets
 .env
 .env.local
 .env.*.local
 
-# 4. Logs, Editor & OS Junk
+# 4.logs,artefacts,junk
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
@@ -28,15 +25,16 @@ Thumbs.db
 !.vscode/extensions.json
 .idea/
 
-#5. corpus packs & fetched wiki cache (kept out of the public repo; packs ship via cloudflare pages)
+#5.corpus packs & fetched wiki cache (kept out of the public repo; packs ship via cloudflare pages)
 public/packs/*.json
 scripts/wiki-extracts.json
+scripts/extra-sentences.json
 
-#6. optional qa / test artifacts
+#6.optional qa / test artifacts
 coverage/
 *.log
 
-#7. local ai agent files
+#7.local ai agent files
 .agents/
 skills-lock.json
 AGENTS.md

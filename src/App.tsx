@@ -192,6 +192,7 @@ function buildQueue(
   return balancedShuffle(pool, {
     maxConsecutiveLevel: 2,
     initialRecentLevels,
+    levelWeights: category === 'popular' ? { 3: 0.65 } : undefined,
   });
 }
 
@@ -407,6 +408,7 @@ export default function App() {
         {
           maxConsecutiveLevel: 2,
           initialRecentLevels: kept.slice(-2).map((s) => s.difficulty),
+          levelWeights: category === 'popular' ? { 3: 0.65 } : undefined,
         }
       );
 

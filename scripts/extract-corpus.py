@@ -183,6 +183,9 @@ WORD_READING_OVERRIDES = {
 #value is a list of [wrong, right] kana pairs, or null to drop the sentence entirely
 READING_FIXES_PATH = Path(__file__).resolve().parent / "reading-fixes.json"
 READING_FIXES = json.loads(READING_FIXES_PATH.read_text(encoding="utf-8")) if READING_FIXES_PATH.exists() else {}
+#this is for custom sentences that are not standard enough to be in sentences.ts but still need a ssot because it's not in any book or medium to extract (since it's modified)
+EXTRA_SENTENCES_PATH = Path(__file__).resolve().parent / "extra-sentences.json"
+EXTRA_SENTENCES = json.loads(EXTRA_SENTENCES_PATH.read_text(encoding="utf-8")) if EXTRA_SENTENCES_PATH.exists() else []
 
 
 def apply_reading_fixes(plain: str, kana: str) -> str | None:
@@ -1239,6 +1242,11 @@ def main():
             if item.get("nameWords"):
                 out_item["nameWords"] = item["nameWords"]
             numbered.append(out_item)
+        #hand-made lines (e.g. skill lists) kept in a gitignored file so a re-extract doesn't drop them
+        seen_texts = {x["text"] for x in numbered}
+        for extra in EXTRA_SENTENCES:
+            if extra.get("category") == cat and extra["text"] not in seen_texts:
+                numbered.append(extra)
         pack_path = out_dir / f"{cat}.json"
         pack_path.write_text(
             json.dumps(numbered, ensure_ascii=False, separators=(",", ":")),

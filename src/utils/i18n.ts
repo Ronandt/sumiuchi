@@ -108,6 +108,13 @@ export interface UiCopy {
   resultsNewRun: string;
   //run it back on the same lines
   resultsRetry: string;
+  resultsShare: string;
+  resultsCopied: string;
+  shareTitle: string;
+  shareCopyImage: string;
+  shareDownload: string;
+  shareCopyText: string;
+  resultsShareText: (kpm: number, accuracy: number, label: string) => string;
   resultsSourcePrefix: string;
   resultsRecentTitle: string;
   resultsClearHistory: string;
@@ -311,6 +318,13 @@ const JA_COPY: UiCopy = {
   resultsNextSentence: '次の文へ',
   resultsNewRun: '次のラウンドへ',
   resultsRetry: 'もう一度',
+  resultsShare: '共有',
+  resultsCopied: 'コピーしました',
+  shareTitle: '結果を共有',
+  shareCopyImage: '画像をコピー',
+  shareDownload: '保存',
+  shareCopyText: 'テキストをコピー',
+  resultsShareText: (kpm, accuracy, label) => `墨打で ${kpm} KPM（正確率 ${accuracy}%）· ${label}`,
   resultsSourcePrefix: '出典: ',
   resultsRecentTitle: '最近の記録',
   resultsClearHistory: '履歴をクリア',
@@ -557,6 +571,13 @@ const EN_COPY: UiCopy = {
   resultsNextSentence: 'Next line',
   resultsNewRun: 'New run',
   resultsRetry: 'Retry',
+  resultsShare: 'Share',
+  resultsCopied: 'Copied',
+  shareTitle: 'Share result',
+  shareCopyImage: 'Copy image',
+  shareDownload: 'Download',
+  shareCopyText: 'Copy text',
+  resultsShareText: (kpm, accuracy, label) => `${kpm} KPM at ${accuracy}% accuracy on 墨打 Sumiuchi · ${label}`,
   resultsSourcePrefix: 'Source: ',
   resultsRecentTitle: 'Recent runs',
   resultsClearHistory: 'Clear history',

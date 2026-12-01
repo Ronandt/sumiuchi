@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import type { CategoryId, RunResult } from '../types';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
+import { useExitTransition } from '../utils/useExitTransition';
 import { HistoryCells, HistoryTableHead } from './HistoryTable';
+import { ShareCardModal } from './ShareCardModal';
 
 interface ResultsScreenProps {
   result: RunResult;
@@ -295,6 +297,15 @@ function KpmSparkline({ data, avgKpm }: { data: number[]; avgKpm: number }) {
   );
 }
 
+function ShareIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 10V2.5M5 5.2 8 2.2l3 3" />
+      <path d="M3.5 8.5v4.2c0 .7.6 1.3 1.3 1.3h6.4c.7 0 1.3-.6 1.3-1.3V8.5" />
+    </svg>
+  );
+}
+
 export function ResultsScreen({
   result,
   isNewBest,
@@ -321,6 +332,9 @@ export function ResultsScreen({
   const maxMistypeCount = mistypedEntries.length > 0 ? mistypedEntries[0][1] : 1;
 
   const displayModeLabel = formatModeLabel(result.modeLabel, language);
+
+  const [shareOpen, setShareOpen] = useState(false);
+  const share = useExitTransition(shareOpen);
 
   return (
     <section className="results-container" aria-label="Results">
@@ -422,6 +436,14 @@ export function ResultsScreen({
           <button type="button" className="editorial-btn-secondary" onClick={onRetry}>
             {t.resultsRetry} <span className="kbd-inv">R</span>
           </button>
+          <button
+            type="button"
+            className="editorial-btn-secondary results-share-btn"
+            onClick={() => setShareOpen(true)}
+          >
+            <ShareIcon />
+            {t.resultsShare}
+          </button>
         </div>
         {source && !isSingleTypedLine && (
           <span className="meta-source">
@@ -504,6 +526,18 @@ export function ResultsScreen({
             </table>
           </div>
         </div>
+      )}
+      {share.mounted && (
+        <ShareCardModal
+          result={result}
+          language={language}
+          categoryLabel={getCategoryLabel(result.category)}
+          modeLabel={displayModeLabel}
+          isNewBest={isNewBest}
+          excerpt={typedSentences[0]?.text}
+          closing={share.closing}
+          onClose={() => setShareOpen(false)}
+        />
       )}
     </section>
   );

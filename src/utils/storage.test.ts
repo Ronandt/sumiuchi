@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, loadHistory, loadPersonalBests, loadSettings, migrateCategoryId } from './storage';
+import { DEFAULT_SETTINGS, loadHistory, loadPersonalBests, loadSettings, migrateCategoryId, saveRunResult } from './storage';
+import type { RunResult } from '../types';
 
 //local storage for test env
 const store = new Map<string, string>();
@@ -63,5 +64,21 @@ describe('default settings', () => {
     expect(loaded.showRomaji).toBe(false);
     expect(loaded.strictIme).toBe(false);
     expect(loaded.mixCustomIntoAll).toBe(false);
+  });
+});
+
+describe('new best', () => {
+  beforeEach(() => store.clear());
+  const run = (kpm: number): RunResult => ({
+    id: String(kpm), timestamp: kpm, category: 'everyday', modeLabel: '30s', kpm, wpm: kpm / 5, accuracy: 100,
+    correctKeystrokes: 0, mistypes: 0, sentencesCompleted: 0, maxStreak: 0, durationSeconds: 30, kpmHistory: [], mistypedKana: {},
+  });
+
+  it('does not stamp the first run in a mode, only runs that beat a previous one', () => {
+    expect(saveRunResult(run(200)).isNewBest).toBe(false);
+    expect(saveRunResult(run(180)).isNewBest).toBe(false);
+    expect(saveRunResult(run(200)).isNewBest).toBe(false);
+    expect(saveRunResult(run(230)).isNewBest).toBe(true);
+    expect(loadPersonalBests()['everyday:30s'].kpm).toBe(230);
   });
 });

@@ -141,6 +141,9 @@ function normalizeForAlignment(rawKana: string): string {
   return parts.join(' ');
 }
 
+//no reading starts with these, so a kanji/alnum span must not begin on one (ＨＰ|高速, 縹|ょう)
+const NON_INITIAL_KANA = new Set([...'ーゃゅょぁぃぅぇぉゎっん']);
+
 function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, number]> | null {
   const M = tokens.length;
   const N = fullKana.length;
@@ -224,6 +227,7 @@ function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, numbe
           }
         }
         //phonetic reading like AI -> えーあい, 3 -> さん
+        if (NON_INITIAL_KANA.has(fullKana[j])) continue;
         const maxLen = Math.min(N - j, Math.max(tok.text.length * 6, 12));
         for (let len = 1; len <= maxLen; len++) {
           if (fullKana[j + len - 1] === ' ') break;
@@ -236,6 +240,7 @@ function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, numbe
         continue;
       }
 
+      if (NON_INITIAL_KANA.has(fullKana[j])) continue;
       const maxLen = Math.min(N - j, Math.max(tok.text.length * 6, 12));
       for (let len = 1; len <= maxLen; len++) {
         //to prevent kanji spanning across a space anchor

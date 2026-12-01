@@ -8,6 +8,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-01',
+    items: {
+      en: [
+        'Added sharing: post your result as an image card.',
+        'Improved the typing engine.',
+        'Updated the corpus, new sentences, and fixed readings.',
+        'Minor bug fixes.',
+      ],
+      ja: [
+        '結果を画像カードで共有できるように。',
+        'タイピングエンジンを改善。',
+        '収録文を更新し、読みを修正。',
+        '不具合を修正。',
+      ],
+    },
+  },
+  {
     date: '2026-11-30',
     items: {
       en: [

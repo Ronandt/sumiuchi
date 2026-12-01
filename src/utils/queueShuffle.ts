@@ -4,6 +4,7 @@ export interface BalancedShuffleOptions {
   maxConsecutiveLevel?: number;
   initialRecentLevels?: number[];
   preserveOrder?: boolean;
+  levelWeights?: Partial<Record<number, number>>;
 }
 
 function fisherYates<T>(items: T[]): T[] {
@@ -71,8 +72,8 @@ export function balancedShuffle(
 
     //sqrt-dampened weighting to spread difficulty
     let totalWeight = 0;
-    const weights = pool.map(([, bucket]) => {
-      const w = Math.sqrt(bucket.length);
+    const weights = pool.map(([lvl, bucket]) => {
+      const w = Math.sqrt(bucket.length) * (options.levelWeights?.[lvl] ?? 1);
       totalWeight += w;
       return w;
     });

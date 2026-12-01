@@ -164,7 +164,8 @@ export function saveRunResult(result: RunResult): {
   let isNewBest = false;
 
   if (!prevBest || result.kpm > prevBest.kpm) {
-    isNewBest = true;
+    //first run in a category+mode sets the bar but beats nothing, so no stamp
+    isNewBest = Boolean(prevBest);
     bests[key] = {
       kpm: result.kpm,
       wpm: result.wpm,
