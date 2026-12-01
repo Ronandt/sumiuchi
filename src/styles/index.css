@@ -1564,6 +1564,24 @@ button:focus-visible {
 @media (max-width: 780px) {
   .results-container {
     --results-cols: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 20px;
+  }
+
+  /*surface New run / Retry right under the headline stats so mobile users never have to scroll to continue*/
+  .results-strip {
+    order: 1;
+  }
+  .results-actions {
+    order: 2;
+  }
+  .results-details-grid {
+    order: 3;
+  }
+  .results-typed-block {
+    order: 4;
+  }
+  .results-history-block {
+    order: 5;
   }
 }
 
@@ -3262,7 +3280,8 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
 
   .stage-actions .kbd-group,
   .app-footer .footer-shortcuts,
-  .input-buffer-peek-btn .kbd {
+  .input-buffer-peek-btn .kbd,
+  .results-buttons .kbd-inv {
     display: none;
   }
 }
