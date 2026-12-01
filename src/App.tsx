@@ -337,6 +337,12 @@ export default function App() {
   const mouseOriginRef = useRef<{ x: number; y: number } | null>(null);
   const isRetryQueueRef = useRef<boolean>(false);
   const recentLevelsRef = useRef<number[]>([queue[0].difficulty]);
+  const lastSentenceModeRef = useRef<SessionMode | null>(
+    initialSession.category !== 'words' ? initialSession.mode : null
+  );
+  const lastWordsModeRef = useRef<SessionMode | null>(
+    initialSession.category === 'words' ? initialSession.mode : null
+  );
   const kpmHistoryRef = useRef<number[]>([]);
   const typedSentencesRef = useRef<SentenceItem[]>([]);
   const lastSampledSecRef = useRef<number>(0);
@@ -1119,10 +1125,26 @@ export default function App() {
   };
 
   const handleSelectCategory = (cat: CategoryId) => {
+    const leavingWords = category === 'words' && cat !== 'words';
+    const enteringWords = category !== 'words' && cat === 'words';
+    if (enteringWords) {
+      lastSentenceModeRef.current = mode;
+      const nextMode = lastWordsModeRef.current ?? normalizeModeForCategory(cat, mode);
+      resetSession(cat, nextMode, settings.includePunctuation, customSentences);
+      return;
+    }
+    if (leavingWords) {
+      lastWordsModeRef.current = mode;
+      const nextMode = lastSentenceModeRef.current ?? normalizeModeForCategory(cat, mode);
+      resetSession(cat, nextMode, settings.includePunctuation, customSentences);
+      return;
+    }
     resetSession(cat, mode, settings.includePunctuation, customSentences);
   };
 
   const handleSelectMode = (nextMode: SessionMode) => {
+    if (category === 'words') lastWordsModeRef.current = nextMode;
+    else lastSentenceModeRef.current = nextMode;
     resetSession(category, nextMode, settings.includePunctuation, customSentences);
   };
 
