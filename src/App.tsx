@@ -707,6 +707,7 @@ export default function App() {
   useEffect(() => {
     const onCompositionStart = (e: CompositionEvent) => {
       if (settings.inputMode === 'ime') return;
+      //android gboard fires compositionstart on english words; touch input notifies on non-ascii instead
       if ((e.target as HTMLElement | null)?.classList.contains('touch-romaji-input')) return;
       if (showCustomModal || showHistoryModal || showInfoModal) return;
       setImeWarning(true);
@@ -1358,6 +1359,7 @@ export default function App() {
             peekTrigger={peekTrigger}
             onDismissImeWarning={() => setImeWarning(false)}
             onSwitchToIme={() => handleUpdateSettings({ inputMode: 'ime' })}
+            onTouchImeDetected={() => setImeWarning(true)}
             onImeStart={handleImeStart}
             onImeCommit={handleImeCommit}
             onRomajiKey={handleRomajiKey}

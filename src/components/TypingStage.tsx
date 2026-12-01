@@ -43,6 +43,7 @@ interface TypingStageProps {
   peekTrigger: number;
   onDismissImeWarning: () => void;
   onSwitchToIme: () => void;
+  onTouchImeDetected: () => void;
   onImeStart: () => void;
   onImeCommit: (text: string) => void;
   //touch keyboard bridge (romaji mode on phones/tablets)
@@ -76,6 +77,7 @@ export function TypingStage({
   peekTrigger,
   onDismissImeWarning,
   onSwitchToIme,
+  onTouchImeDetected,
   onImeStart,
   onImeCommit,
   onRomajiKey,
@@ -152,12 +154,23 @@ export function TypingStage({
     }, 300);
   };
 
-  const syncTouchInput = (el: HTMLInputElement) => {
+  const syncTouchInput = (el: HTMLInputElement, isComposingEvent?: boolean) => {
+    if (isComposingEvent === false) {
+      touchComposingRef.current = false;
+    }
     const hadSentinel = el.value.startsWith(TOUCH_SENTINEL);
     const prev = touchSeenRef.current;
     const next = el.value.replace(/\u200B/g, '');
+    //recover immediately if backspace cleared the sentinel (even mid-composition / after ime switch)
+    if (!hadSentinel && next === '') {
+      touchComposingRef.current = false;
+      onRomajiBackspace();
+      resetTouchField(el);
+      return;
+    }
     //accept mobile jp flick / ime commits right inside romaji mode
     if (/[^\x00-\x7F]/.test(next)) {
+      onTouchImeDetected();
       if (touchComposingRef.current) return;
       onImeStart();
       onImeCommit(next);
@@ -186,6 +199,13 @@ export function TypingStage({
   useEffect(() => {
     if (isModalOpen) touchInputRef.current?.blur();
   }, [isModalOpen]);
+
+  useEffect(() => {
+    touchComposingRef.current = false;
+    if (touchInputRef.current) {
+      resetTouchField(touchInputRef.current);
+    }
+  }, [engineState.sentence.id, hasStarted, settings.inputMode]);
 
   useEffect(() => {
     if (!engineState.lastErrorAt) return;
@@ -300,7 +320,8 @@ export function TypingStage({
     sentence: SentenceItem,
     segProgress?: number,
     isError = false,
-    forceRuby = false
+    forceRuby = false,
+    onTapKanji?: () => void
   ): ReactNode => {
     if (isFlowMode && isSpaceSegment(seg)) {
       // narrow breakable gap instead of full-width space
@@ -313,6 +334,15 @@ export function TypingStage({
 
     const isPeeked = forceRuby && seg.kind === 'kanji' && Boolean(seg.reading);
     const showRuby = isPeeked || shouldShowFurigana(seg, sentence, settings.furigana);
+    const tapProps =
+      onTapKanji && seg.kind === 'kanji' && Boolean(seg.reading)
+        ? {
+            onClick: (e: React.MouseEvent) => {
+              e.stopPropagation();
+              onTapKanji();
+            },
+          }
+        : {};
 
     const cls = ['sentence-seg', `kind-${seg.kind}`, stateClass, isError ? 'error' : '']
       .filter(Boolean)
@@ -334,6 +364,7 @@ export function TypingStage({
           data-seg-progress={segProgress}
           style={segStyle}
           {...anchorProps}
+          {...tapProps}
         >
           <span className="sentence-ruby-base">{seg.text}</span>
           <span className="sentence-rt" aria-hidden="true">
@@ -352,6 +383,7 @@ export function TypingStage({
         data-seg-progress={segProgress}
         style={segStyle}
         {...anchorProps}
+        {...tapProps}
       >
         {seg.text}
       </span>
@@ -382,6 +414,11 @@ export function TypingStage({
           )
         : undefined;
 
+      const segKey = `${engineState.sentence.id}:${seg.kanaStart}-${seg.kanaEnd}`;
+      const isSegPeeked =
+        (peekAsFurigana && stateClass === 'current') ||
+        (isTouch && peekedSegKey === segKey);
+
       return renderSegment(
         seg,
         idx,
@@ -389,7 +426,10 @@ export function TypingStage({
         engineState.sentence,
         segProgress,
         stateClass === 'current' && errorFlash,
-        peekAsFurigana && stateClass === 'current'
+        isSegPeeked,
+        isTouch && seg.kind === 'kanji' && Boolean(seg.reading)
+          ? () => setPeekedSegKey((prev) => (prev === segKey ? null : segKey))
+          : undefined
       );
     });
 
@@ -608,10 +648,19 @@ export function TypingStage({
           }}
           onCompositionEnd={(e) => {
             touchComposingRef.current = false;
-            syncTouchInput(e.currentTarget);
+            syncTouchInput(e.currentTarget, false);
           }}
-          onInput={(e) => syncTouchInput(e.currentTarget)}
+          onInput={(e) =>
+            syncTouchInput(e.currentTarget, (e.nativeEvent as InputEvent).isComposing)
+          }
           onKeyDown={(e) => {
+            if (e.key === 'Backspace' && e.currentTarget.value.replace(/\u200B/g, '') === '') {
+              e.preventDefault();
+              touchComposingRef.current = false;
+              onRomajiBackspace();
+              resetTouchField(e.currentTarget);
+              return;
+            }
             if (e.key === 'Enter') {
               e.preventDefault();
               e.currentTarget.blur();
@@ -849,11 +898,14 @@ export function TypingStage({
                 <span className="input-buffer-peek-label">{peekLabel}</span>
                 {peekValue}
               </span>
-            ) : isImeMode && (!settings.showKana || !settings.showRomaji) && !isPeekingReading ? (
+            ) : (isImeMode || isTouch) && (!settings.showKana || !settings.showRomaji) && !isPeekingReading ? (
               <button
                 type="button"
                 className={`input-buffer-peek-btn ${showPeekHint ? 'is-nudge' : ''}`}
-                onClick={onTriggerPeek}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTriggerPeek();
+                }}
                 aria-label="Alt+Space for reading hint"
               >
                 <span className="kbd">Alt+Space</span>

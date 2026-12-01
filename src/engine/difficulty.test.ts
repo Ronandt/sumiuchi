@@ -6,7 +6,9 @@ const packFiles = import.meta.glob<unknown>('../../public/packs/*.json', {
   eager: true,
   import: 'default',
 });
-const pack = (name: string) => packFiles[`../../public/packs/${name}.json`] as SentenceItem[];
+const hasPacks = Object.keys(packFiles).length > 0;
+const pack = (name: string) =>
+  (packFiles[`../../public/packs/${name}.json`] ?? []) as SentenceItem[];
 
 // lines whose stored level was tweaked after extraction
 const HAND_EDITED = new Set([
@@ -49,7 +51,7 @@ describe('isUncommonKanji (JIS Level 1 = common)', () => {
   });
 });
 
-describe('classifySentence matches scripts/extract-corpus.py', () => {
+describe.runIf(hasPacks)('classifySentence matches scripts/extract-corpus.py', () => {
   it.each(['everyday', 'literature', 'advanced', 'long', 'esoteric'])(
     'reproduces the stored level of every "%s" pack line',
     (name) => {

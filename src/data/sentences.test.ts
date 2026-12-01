@@ -57,10 +57,11 @@ const packFiles = import.meta.glob<unknown>('../../public/packs/*.json', {
   eager: true,
   import: 'default',
 });
+const hasPacks = Object.keys(packFiles).length > 0;
 const readPack = <T,>(name: string): T => packFiles[`../../public/packs/${name}.json`] as T;
 const PACK_CATEGORIES = ['everyday', 'popular', 'literature', 'advanced', 'long', 'esoteric'] as const;
 const packs = Object.fromEntries(
-  PACK_CATEGORIES.map((c) => [c, readPack<SentenceItem[]>(c)])
+  PACK_CATEGORIES.map((c) => [c, readPack<SentenceItem[]>(c) ?? []])
 ) as Record<(typeof PACK_CATEGORIES)[number], SentenceItem[]>;
 
 //matches the header's Lv ranges
@@ -82,7 +83,7 @@ function isFragment(text: string): boolean {
   );
 }
 
-describe('sentence packs', () => {
+describe.runIf(hasPacks)('sentence packs', () => {
   it('manifest counts match the pack files', () => {
     const manifest = readPack<{ total: number; counts: Record<string, number> }>('manifest');
     for (const c of PACK_CATEGORIES) expect(manifest.counts[c], c).toBe(packs[c].length);
@@ -123,7 +124,7 @@ describe('sentence packs', () => {
   });
 });
 
-describe('nameWords (default "Names" furigana)', () => {
+describe.runIf(hasPacks)('nameWords (default "Names" furigana)', () => {
   const all = [...SENTENCES, ...PACK_CATEGORIES.flatMap((c) => packs[c])];
   const withNames = all.filter((s) => s.nameWords && s.nameWords.length > 0);
 

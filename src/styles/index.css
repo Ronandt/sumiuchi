@@ -3254,6 +3254,12 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
 
 /*f0or touch devices which hides keyboard shortcut hints*/
 @media (hover: none) and (pointer: coarse) {
+  /*keep Restart/Skip tappable on phones since there's no mouse or Esc to exit focus mode*/
+  .app-shell.focus-active .stage-actions {
+    opacity: 0.85;
+    pointer-events: auto;
+  }
+
   .stage-actions .kbd-group,
   .app-footer .footer-shortcuts,
   .input-buffer-peek-btn .kbd {
