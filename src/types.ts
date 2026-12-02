@@ -26,6 +26,7 @@ export type SessionMode =
   | { type: 'time'; seconds: 15 | 30 | 60 | 120 }
   | { type: 'sentences'; count: number }
   | { type: 'words'; count: 10 | 25 | 50 | 100 }
+  | { type: 'all' }
   | { type: 'endless' };
 
 
@@ -52,6 +53,7 @@ export interface UserSettings {
   focusMode: boolean;
   wordLevel: 'all' | 'beginner' | 'easy' | 'normal' | 'hard';
   mixCustomIntoAll: boolean;
+  customOrder: 'sequential' | 'shuffled';
 }
 
 export interface EngineState {

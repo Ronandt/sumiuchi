@@ -2793,6 +2793,28 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
   color: var(--text-muted);
 }
 
+.text-nav-book-label {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.custom-text-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.custom-text-footer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
 /*custom text modal (plain ruled syntax examples, no boxes)*/
 .syntax-guide {
   display: flex;

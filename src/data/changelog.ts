@@ -11,14 +11,18 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-02',
     items: {
       en: [
+        'Overhauled Custom mode: paste any plain Japanese text (auto-split & auto-read), load .txt/.tsv files, toggle Sequential/Shuffled, and type All lines without a preset cap.',
         'Added reading reveal tracking in results, run history, share cards, and Profile, with TSV copy and download for SRS.',
         'Increased local run history cap from 20 to 100 runs.',
+        'EPUB sessions can now be as short as 10 or 20 sentences.',
         'Fixed more readings in the corpus.',
         'Better offline support.',
       ],
       ja: [
+        'カスタムモードを刷新：通常の日本語テキストをそのまま貼り付け（文分割・読み自動生成）、.txt/.tsv読込、順番/ランダム切替、「すべて」モードに対応。',
         '読み表示の履歴を結果画面・共有カード・プロフィールに追加し、SRS向けにTSVコピー・保存できるように。',
         'ローカル履歴の保存上限を20件から100件に拡大。',
+        'EPUBの1回の文数に10・20を追加。',
         '収録文の読みをさらに修正。',
         'オフライン対応を改善。',
       ],

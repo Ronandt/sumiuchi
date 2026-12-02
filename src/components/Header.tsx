@@ -22,9 +22,12 @@ interface HeaderProps {
   isDisplayOpen: boolean;
   profileLevel: number | null;
   hasCustomSentences: boolean;
+  customLineCount: number;
+  savedBookLabel?: string | null;
   lastSentenceCategory: CategoryId;
   onSetDisplayOpen: (open: boolean) => void;
   onSelectCategory: (cat: CategoryId) => void;
+  onSelectCustomOrder: (order: 'sequential' | 'shuffled') => void;
   onOpenCustomModal: () => void;
   onSelectMode: (mode: SessionMode) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
@@ -70,9 +73,12 @@ export function Header({
   isDisplayOpen,
   profileLevel,
   hasCustomSentences,
+  customLineCount,
+  savedBookLabel = null,
   lastSentenceCategory,
   onSetDisplayOpen,
   onSelectCategory,
+  onSelectCustomOrder,
   onOpenCustomModal,
   onSelectMode,
   onUpdateSettings,
@@ -553,26 +559,22 @@ export function Header({
                   >
                     {t.contentTypeLabels[type]}
                   </button>
-                  {type === 'custom' && hasCustomSentences && (
-                    <button
-                      type="button"
-                      className="text-link-sub"
-                      onClick={onOpenCustomModal}
-                      title={t.btnCustomEditTitle}
-                    >
-                      ({t.btnCustomEdit})
-                    </button>
-                  )}
                 </span>
               );
             })}
           </div>
   
-          {(contentType === 'sentences' || contentType === 'words') && (
+          {(contentType === 'sentences' || contentType === 'words' || contentType === 'custom') && (
             <div
               className="text-nav-row text-nav-sub"
               role="group"
-              aria-label={contentType === 'words' ? t.navWordLevelAria : t.navCategoryAria}
+              aria-label={
+                contentType === 'words'
+                  ? t.navWordLevelAria
+                  : contentType === 'custom'
+                    ? t.navCustomAria
+                    : t.navCategoryAria
+              }
             >
               {contentType === 'sentences' &&
                 SENTENCE_CATEGORIES.map((catId) => (
@@ -606,10 +608,64 @@ export function Header({
                     <span className="text-link-range">{formatLevelRange(WORD_LEVEL_LV_RANGE[lvl])}</span>
                   </button>
                 ))}
+
+              {contentType === 'custom' && (
+                <>
+                  <button
+                    type="button"
+                    className={`text-link ${settings.customOrder === 'sequential' ? 'active' : ''}`}
+                    onClick={() => onSelectCustomOrder('sequential')}
+                    data-custom-order="sequential"
+                  >
+                    {t.customOrderSequential}
+                  </button>
+                  <button
+                    type="button"
+                    className={`text-link ${settings.customOrder === 'shuffled' ? 'active' : ''}`}
+                    onClick={() => onSelectCustomOrder('shuffled')}
+                    data-custom-order="shuffled"
+                  >
+                    {t.customOrderShuffled}
+                  </button>
+                  <span className="text-nav-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  {savedBookLabel && (
+                    <span className="text-nav-book-label" title={savedBookLabel}>
+                      {savedBookLabel}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={onOpenCustomModal}
+                    title={t.btnCustomEditTitle}
+                    data-custom-edit="true"
+                  >
+                    {t.customEditSource}
+                  </button>
+                </>
+              )}
             </div>
           )}
   
           <div className="text-nav-row text-nav-modes" role="group" aria-label="Mode selection">
+            {category === 'custom' && (
+              <>
+                <button
+                  type="button"
+                  className={`text-link ${mode.type === 'all' ? 'active' : ''}`}
+                  onClick={() => onSelectMode({ type: 'all' })}
+                  data-mode-all="true"
+                >
+                  {t.modeAll(customLineCount)}
+                </button>
+                <span className="text-nav-sep" aria-hidden="true">
+                  ·
+                </span>
+              </>
+            )}
+
             {TIME_OPTIONS.map((sec) => {
               const active = mode.type === 'time' && mode.seconds === sec;
               return (
@@ -624,38 +680,42 @@ export function Header({
               );
             })}
   
-            <span className="text-nav-sep" aria-hidden="true">
-              ·
-            </span>
+            {category !== 'custom' && (
+              <>
+                <span className="text-nav-sep" aria-hidden="true">
+                  ·
+                </span>
   
-            {category === 'words' &&
-              WORD_COUNT_OPTIONS.map((cnt) => {
-                const active = mode.type === 'words' && mode.count === cnt;
-                return (
-                  <button
-                    key={`w-${cnt}`}
-                    type="button"
-                    className={`text-link ${active ? 'active' : ''}`}
-                    onClick={() => onSelectMode({ type: 'words', count: cnt })}
-                  >
-                    {t.wordUnit(cnt)}
-                  </button>
-                );
-              })}
+                {category === 'words' &&
+                  WORD_COUNT_OPTIONS.map((cnt) => {
+                    const active = mode.type === 'words' && mode.count === cnt;
+                    return (
+                      <button
+                        key={`w-${cnt}`}
+                        type="button"
+                        className={`text-link ${active ? 'active' : ''}`}
+                        onClick={() => onSelectMode({ type: 'words', count: cnt })}
+                      >
+                        {t.wordUnit(cnt)}
+                      </button>
+                    );
+                  })}
   
-            {category !== 'words' && SENTENCE_OPTIONS.map((cnt) => {
-              const active = mode.type === 'sentences' && mode.count === cnt;
-              return (
-                <button
-                  key={`s-${cnt}`}
-                  type="button"
-                  className={`text-link ${active ? 'active' : ''}`}
-                  onClick={() => onSelectMode({ type: 'sentences', count: cnt })}
-                >
-                  {t.sentenceUnit(cnt)}
-                </button>
-              );
-            })}
+                {category !== 'words' && SENTENCE_OPTIONS.map((cnt) => {
+                  const active = mode.type === 'sentences' && mode.count === cnt;
+                  return (
+                    <button
+                      key={`s-${cnt}`}
+                      type="button"
+                      className={`text-link ${active ? 'active' : ''}`}
+                      onClick={() => onSelectMode({ type: 'sentences', count: cnt })}
+                    >
+                      {t.sentenceUnit(cnt)}
+                    </button>
+                  );
+                })}
+              </>
+            )}
   
             <span className="text-nav-sep" aria-hidden="true">
               ·

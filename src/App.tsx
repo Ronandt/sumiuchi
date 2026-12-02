@@ -38,7 +38,7 @@ import { shouldShowFurigana } from './engine/furigana';
 import { alignToActiveKana } from './engine/textAlignment';
 import { classifySentence } from './engine/difficulty';
 import { getSentencesByCategory } from './data/sentences';
-import { parseCustomText } from './data/customParser';
+import { customTextNeedsReadings, parseCustomText, parseCustomTextAsync } from './data/customParser';
 import { generateWordAssortments, type WordLevel } from './data/words';
 import {
   getCachedSentencesForCategory,
@@ -54,10 +54,12 @@ import { InfoModal } from './components/InfoModal';
 import { ChangelogModal } from './components/ChangelogModal';
 import {
   clearHistory,
+  loadCustomSentences,
   loadCustomText,
   loadHistory,
   loadOnboarded,
   loadPersonalBests,
+  saveCustomSentences,
   saveCustomText,
   saveOnboarded,
   saveRunResult,
@@ -94,10 +96,11 @@ import {
 } from './utils/sound';
 import { balancedShuffle } from './utils/queueShuffle';
 
-function getModeLabel(mode: SessionMode): string {
+function getModeLabel(mode: SessionMode, customCount = 0): string {
   if (mode.type === 'time') return `${mode.seconds}s`;
   if (mode.type === 'sentences') return `${mode.count}文`;
   if (mode.type === 'words') return `${mode.count}語`;
+  if (mode.type === 'all') return customCount > 0 ? `${customCount}文` : 'すべて';
   return 'エンドレス';
 }
 
@@ -117,6 +120,12 @@ function describeBook(book: SavedBook | null) {
 }
 
 function normalizeModeForCategory(category: CategoryId, mode: SessionMode): SessionMode {
+  if (category === 'custom' && (mode.type === 'sentences' || mode.type === 'words')) {
+    return { type: 'all' };
+  }
+  if (category !== 'custom' && mode.type === 'all') {
+    return category === 'words' ? { type: 'time', seconds: 15 } : { type: 'sentences', count: 1 };
+  }
   if (category === 'words' && mode.type === 'sentences') return { type: 'time', seconds: 15 };
   if (category !== 'words' && mode.type === 'words') return { type: 'sentences', count: 1 };
   return mode;
@@ -156,6 +165,15 @@ function blendCustomIntoPool(
   return [...basePool, ...sampled];
 }
 
+function shuffleList<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 function buildQueue(
   category: CategoryId,
   customSentences: SentenceItem[],
@@ -164,7 +182,8 @@ function buildQueue(
   sourcePool?: SentenceItem[],
   wordTotal?: number,
   initialRecentLevels?: number[],
-  mixCustomIntoAll: boolean = false
+  mixCustomIntoAll: boolean = false,
+  customOrder: 'sequential' | 'shuffled' = 'sequential'
 ): SentenceItem[] {
   if (category === 'words' && !sourcePool) {
     return generateWordAssortments(40, WORDS_PER_LINE, wordLevel, wordTotal);
@@ -186,10 +205,11 @@ function buildQueue(
     return getSentencesByCategory('all').slice(0, 20);
   }
   if (category === 'custom') {
-    // keep pasted order, loop if short so timed runs don't starve
+    const ordered = customOrder === 'shuffled' ? shuffleList(pool) : pool;
+    //loop if short so timed/endless runs don't starve
     const out: SentenceItem[] = [];
-    while (out.length < Math.max(pool.length, 25)) {
-      out.push(...pool);
+    while (out.length < Math.max(ordered.length, 25)) {
+      out.push(...(out.length > 0 && customOrder === 'shuffled' ? shuffleList(pool) : ordered));
     }
     return out;
   }
@@ -238,6 +258,8 @@ export default function App() {
   const [savedBookInfo, setSavedBookInfo] = useState(() => describeBook(bookRef.current));
   const [customSentences, setCustomSentences] = useState<SentenceItem[]>(() => {
     if (bookRef.current) return sessionSentences(bookRef.current);
+    const cached = loadCustomSentences();
+    if (cached) return cached;
     const saved = loadCustomText();
     return saved ? parseCustomText(saved) : [];
   });
@@ -251,7 +273,8 @@ export default function App() {
       undefined,
       initialSession.mode.type === 'words' ? initialSession.mode.count : undefined,
       undefined,
-      settings.mixCustomIntoAll
+      settings.mixCustomIntoAll,
+      bookRef.current ? 'sequential' : settings.customOrder
     );
     if (
       initialSession.category !== 'custom' &&
@@ -486,7 +509,8 @@ export default function App() {
       nextMode: SessionMode = mode,
       nextIncludePunctuation: boolean = settings.includePunctuation,
       nextCustomSentences: SentenceItem[] = customSentences,
-      nextWordLevel: WordLevel = settings.wordLevel
+      nextWordLevel: WordLevel = settings.wordLevel,
+      nextCustomOrder: UserSettings['customOrder'] = settings.customOrder
     ) => {
       //bank chars from aborted mid-run restarts without affecting run count/bests
       if (!finishedRef.current && countersRef.current.correctKeystrokes > 0) {
@@ -512,7 +536,8 @@ export default function App() {
         undefined,
         nextMode.type === 'words' ? nextMode.count : undefined,
         nextCategory === category ? recentLevelsRef.current : undefined,
-        settings.mixCustomIntoAll
+        settings.mixCustomIntoAll,
+        bookRef.current ? 'sequential' : nextCustomOrder
       );
       const firstSentence = freshQueue[0];
       recentLevelsRef.current =
@@ -532,10 +557,35 @@ export default function App() {
       settings.includePunctuation,
       settings.wordLevel,
       settings.mixCustomIntoAll,
+      settings.customOrder,
       customSentences,
       beginRun,
     ]
   );
+
+  //parsed cache missing (quota/older save) means kanji lines were skipped, so rebuild their readings
+  const [rebuiltCustom, setRebuiltCustom] = useState<{ raw: string; items: SentenceItem[] } | null>(null);
+  const rebuildCustomReadings = useCallback(() => {
+    if (bookRef.current || loadCustomSentences()) return;
+    const raw = loadCustomText();
+    if (!raw || !customTextNeedsReadings(raw)) return;
+    parseCustomTextAsync(raw)
+      .then((items) => {
+        if (items.length > 0) setRebuiltCustom({ raw, items });
+      })
+      .catch(() => undefined);
+  }, []);
+  useEffect(rebuildCustomReadings, [rebuildCustomReadings]);
+  useEffect(() => {
+    if (!rebuiltCustom) return;
+    setRebuiltCustom(null);
+    if (bookRef.current || loadCustomText() !== rebuiltCustom.raw) return;
+    setCustomSentences(rebuiltCustom.items);
+    saveCustomSentences(rebuiltCustom.items);
+    if (category === 'custom' && !hasStarted) {
+      resetSession('custom', mode, settings.includePunctuation, rebuiltCustom.items);
+    }
+  }, [rebuiltCustom, category, hasStarted, mode, settings.includePunctuation, resetSession]);
 
   const retryRun = useCallback(() => {
     if (queueRef.current.length === 0) return;
@@ -579,7 +629,7 @@ export default function App() {
         id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
         timestamp: now,
         category,
-        modeLabel: getModeLabel(mode),
+        modeLabel: getModeLabel(mode, customSentences.length),
         kpm,
         wpm,
         accuracy,
@@ -770,8 +820,10 @@ export default function App() {
       if (completedSentence) {
         recordBookProgress(prevEngine.sentence);
         const wordModeLines = getWordModeLineCount(mode);
+        const allLineCount = mode.type === 'all' ? customSentences.length : null;
         if (
           (mode.type === 'sentences' && nextCounters.sentencesCompleted >= mode.count) ||
+          (allLineCount !== null && queueIndexRef.current >= allLineCount - 1) ||
           (wordModeLines !== null && queueIndexRef.current >= wordModeLines - 1)
         ) {
           engineStateRef.current = nextEngine;
@@ -1177,14 +1229,29 @@ export default function App() {
   const handleSelectCategory = (cat: CategoryId) => {
     const leavingWords = category === 'words' && cat !== 'words';
     const enteringWords = category !== 'words' && cat === 'words';
+    const enteringCustom = category !== 'custom' && cat === 'custom';
+    const leavingCustom = category === 'custom' && cat !== 'custom';
     if (enteringWords) {
-      lastSentenceModeRef.current = mode;
+      if (category !== 'custom') lastSentenceModeRef.current = mode;
       const nextMode = lastWordsModeRef.current ?? normalizeModeForCategory(cat, mode);
       resetSession(cat, nextMode, settings.includePunctuation, customSentences);
       return;
     }
     if (leavingWords) {
       lastWordsModeRef.current = mode;
+      const nextMode =
+        cat === 'custom'
+          ? { type: 'all' as const }
+          : (lastSentenceModeRef.current ?? normalizeModeForCategory(cat, mode));
+      resetSession(cat, nextMode, settings.includePunctuation, customSentences);
+      return;
+    }
+    if (enteringCustom) {
+      lastSentenceModeRef.current = mode;
+      resetSession(cat, { type: 'all' }, settings.includePunctuation, customSentences);
+      return;
+    }
+    if (leavingCustom) {
       const nextMode = lastSentenceModeRef.current ?? normalizeModeForCategory(cat, mode);
       resetSession(cat, nextMode, settings.includePunctuation, customSentences);
       return;
@@ -1194,8 +1261,18 @@ export default function App() {
 
   const handleSelectMode = (nextMode: SessionMode) => {
     if (category === 'words') lastWordsModeRef.current = nextMode;
-    else lastSentenceModeRef.current = nextMode;
+    else if (category !== 'custom') lastSentenceModeRef.current = nextMode;
     resetSession(category, nextMode, settings.includePunctuation, customSentences);
+  };
+
+  const handleSelectCustomOrder = (order: 'sequential' | 'shuffled') => {
+    setSettings((prev) => ({ ...prev, customOrder: order }));
+    if (bookRef.current) {
+      const updated = updateBookSettings(bookRef.current, order, bookRef.current.perSession);
+      bookRef.current = updated;
+      setSavedBookInfo(describeBook(updated));
+    }
+    resetSession('custom', mode, settings.includePunctuation, customSentences, settings.wordLevel, order);
   };
 
   const handleApplyCustomText = (raw: string, parsed: SentenceItem[]) => {
@@ -1204,8 +1281,9 @@ export default function App() {
     setCustomRawText(raw);
     setCustomSentences(parsed);
     saveCustomText(raw);
+    saveCustomSentences(parsed);
     setShowCustomModal(false);
-    resetSession('custom', mode, settings.includePunctuation, parsed);
+    resetSession('custom', { type: 'all' }, settings.includePunctuation, parsed);
   };
 
   const handleApplyBook = (result: EpubImportResult, options: EpubImportOptions) => {
@@ -1215,8 +1293,9 @@ export default function App() {
     saveCustomSource('book');
     bookRef.current = book;
     setSavedBookInfo(describeBook(book));
+    setSettings((prev) => ({ ...prev, customOrder: options.order }));
     setShowCustomModal(false);
-    resetSession('custom', mode, settings.includePunctuation);
+    resetSession('custom', { type: 'all' }, settings.includePunctuation, undefined, settings.wordLevel, options.order);
   };
 
   const handleContinueBook = (
@@ -1227,6 +1306,7 @@ export default function App() {
     if (!book) return;
     if (drawSettings) {
       book = updateBookSettings(book, drawSettings.order, drawSettings.perSession);
+      setSettings((prev) => ({ ...prev, customOrder: drawSettings.order }));
     }
     if (fromStart) {
       book.position = 0;
@@ -1236,19 +1316,21 @@ export default function App() {
     saveCustomSource('book');
     setSavedBookInfo(describeBook(book));
     setShowCustomModal(false);
-    resetSession('custom', mode, settings.includePunctuation);
+    resetSession('custom', { type: 'all' }, settings.includePunctuation, undefined, settings.wordLevel, book.order);
   };
 
   const handleDeleteBook = () => {
     deleteBook();
     bookRef.current = null;
     setSavedBookInfo(null);
+    const cached = loadCustomSentences();
     const saved = loadCustomText();
-    const textSentences = saved ? parseCustomText(saved) : [];
+    const textSentences = cached ?? (saved ? parseCustomText(saved) : []);
     setCustomSentences(textSentences);
+    if (!cached) rebuildCustomReadings();
     if (category === 'custom') {
       if (textSentences.length > 0) {
-        resetSession('custom', mode, settings.includePunctuation, textSentences);
+        resetSession('custom', { type: 'all' }, settings.includePunctuation, textSentences);
       } else {
         resetSession(lastSentenceCategory, mode, settings.includePunctuation, textSentences);
       }
@@ -1314,7 +1396,11 @@ export default function App() {
 
   const handleSkipSentence = () => {
     const wordModeLines = getWordModeLineCount(mode);
-    if (wordModeLines !== null && queueIndexRef.current >= wordModeLines - 1) {
+    const allLineCount = mode.type === 'all' ? customSentences.length : null;
+    if (
+      (wordModeLines !== null && queueIndexRef.current >= wordModeLines - 1) ||
+      (allLineCount !== null && queueIndexRef.current >= allLineCount - 1)
+    ) {
       if (hasStarted) finishSession(countersRef.current);
       blurActiveElement();
       return;
@@ -1371,9 +1457,16 @@ export default function App() {
           profileStats.totalChars > 0 ? computeLevel(profileStats.totalChars).level : null
         }
         hasCustomSentences={customSentences.length > 0}
+        customLineCount={customSentences.length}
+        savedBookLabel={
+          savedBookInfo && bookRef.current
+            ? `『${savedBookInfo.title}』 ${savedBookInfo.position}/${savedBookInfo.total}`
+            : null
+        }
         lastSentenceCategory={lastSentenceCategory}
         onSetDisplayOpen={setShowDisplayPopover}
         onSelectCategory={handleSelectCategory}
+        onSelectCustomOrder={handleSelectCustomOrder}
         onOpenCustomModal={() => {
           setShowDisplayPopover(false);
           setShowCustomModal(true);
@@ -1418,6 +1511,7 @@ export default function App() {
             showOnboardingHint={showOnboardingHint}
             remainingSeconds={remainingSeconds}
             sentencesCompleted={counters.sentencesCompleted}
+            allLineCount={customSentences.length}
             wordsCompleted={wordsCompleted}
             liveKpm={liveKpm}
             imeWarning={imeWarning}

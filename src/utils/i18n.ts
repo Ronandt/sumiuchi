@@ -57,6 +57,11 @@ export interface UiCopy {
   wordUnit: (count: number) => string;
   hudWordsUnit: string;
   modeEndless: string;
+  modeAll: (count: number) => string;
+  customOrderSequential: string;
+  customOrderShuffled: string;
+  customEditSource: string;
+  navCustomAria: string;
   wordLevelLabels: Record<'all' | 'beginner' | 'easy' | 'normal' | 'hard', string>;
   //difficulty badges
   difficultyLabels: Record<0 | 1 | 2 | 3 | 4 | 5 | 6, string>;
@@ -274,6 +279,11 @@ const JA_COPY: UiCopy = {
   wordUnit: (count) => `${count}語`,
   hudWordsUnit: '語',
   modeEndless: 'エンドレス',
+  modeAll: (count) => (count > 0 ? `すべて（${count}文）` : 'すべて'),
+  customOrderSequential: '順番',
+  customOrderShuffled: 'ランダム',
+  customEditSource: '編集 / 読込',
+  navCustomAria: 'カスタム設定',
   wordLevelLabels: {
     all: '全レベル',
     beginner: '入門',
@@ -542,6 +552,11 @@ const EN_COPY: UiCopy = {
   wordUnit: (count) => `${count} words`,
   hudWordsUnit: 'words',
   modeEndless: 'Endless',
+  modeAll: (count) => (count > 0 ? `All (${count} ${count === 1 ? 'line' : 'lines'})` : 'All'),
+  customOrderSequential: 'Sequential',
+  customOrderShuffled: 'Shuffled',
+  customEditSource: 'Edit / Import',
+  navCustomAria: 'Custom options',
   wordLevelLabels: {
     all: 'All levels',
     beginner: 'Beginner',
@@ -730,6 +745,7 @@ export function getUiCopy(lang: UiLanguage): UiCopy {
 export function formatModeLabel(modeLabel: string, lang: UiLanguage): string {
   if (lang === 'ja') return modeLabel;
   if (modeLabel === 'エンドレス') return 'Endless';
+  if (modeLabel === 'すべて') return 'All';
   const match = /^(\d+)文$/.exec(modeLabel);
   if (match) {
     const n = Number(match[1]);

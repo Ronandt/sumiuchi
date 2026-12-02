@@ -37,6 +37,7 @@ interface TypingStageProps {
   showOnboardingHint: boolean;
   remainingSeconds: number;
   sentencesCompleted: number;
+  allLineCount?: number;
   wordsCompleted?: number;
   liveKpm: number;
   imeWarning: boolean;
@@ -73,6 +74,7 @@ export function TypingStage({
   showOnboardingHint,
   remainingSeconds,
   sentencesCompleted,
+  allLineCount,
   wordsCompleted = 0,
   liveKpm,
   imeWarning,
@@ -602,6 +604,19 @@ export function TypingStage({
           {wordsCompleted}
           <span className="hud-timer-unit">
             / {mode.count} {t.hudWordsUnit}
+          </span>
+        </div>
+      );
+    }
+    if (mode.type === 'all') {
+      const total = Math.max(1, allLineCount ?? 1);
+      const unit =
+        settings.language === 'en' ? (total === 1 ? 'line' : 'lines') : t.hudSentencesUnit;
+      return (
+        <div className="hud-timer">
+          {sentencesCompleted}
+          <span className="hud-timer-unit">
+            / {total} {unit}
           </span>
         </div>
       );
