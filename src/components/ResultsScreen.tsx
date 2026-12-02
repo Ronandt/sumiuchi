@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import type { CategoryId, RunResult } from '../types';
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import type { CategoryId, RunResult, SentenceItem } from '../types';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
 import { useExitTransition } from '../utils/useExitTransition';
-import { HistoryCells, HistoryTableHead } from './HistoryTable';
+import { getBestIdByMode, HistoryRunRow, HistoryTableHead } from './HistoryTable';
 import { ShareCardModal } from './ShareCardModal';
 
 interface ResultsScreenProps {
@@ -14,6 +14,7 @@ interface ResultsScreenProps {
   onRestart: () => void;
   //replay the same line(s)
   onRetry: () => void;
+  onRetrySentences?: (sentences: SentenceItem[]) => void;
   onClearHistory: () => void;
 }
 
@@ -314,6 +315,7 @@ export function ResultsScreen({
   language,
   onRestart,
   onRetry,
+  onRetrySentences,
   onClearHistory,
 }: ResultsScreenProps) {
   const t = getUiCopy(language);
@@ -326,6 +328,17 @@ export function ResultsScreen({
   const isSingleTypedLine = typedSentences.length === 1;
   const showTypedList = isSingleTypedLine || linesExpanded;
 
+  const runReveals = useMemo(() => {
+    const raw = Array.isArray(result.reveals) ? result.reveals : [];
+    const seen = new Map<string, { vocab: string; furigana: string }>();
+    for (const r of raw) {
+      if (!r.vocab || !r.furigana) continue;
+      const key = `${r.vocab}\t${r.furigana}`;
+      if (!seen.has(key)) seen.set(key, { vocab: r.vocab, furigana: r.furigana });
+    }
+    return Array.from(seen.values());
+  }, [result.reveals]);
+
   const mistypedEntries = Object.entries(result.mistypedKana)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6);
@@ -334,6 +347,8 @@ export function ResultsScreen({
   const displayModeLabel = formatModeLabel(result.modeLabel, language);
 
   const [shareOpen, setShareOpen] = useState(false);
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const bestIdByMode = useMemo(() => getBestIdByMode(history), [history]);
   const share = useExitTransition(shareOpen);
 
   return (
@@ -378,7 +393,7 @@ export function ResultsScreen({
         <div className="results-metric">
           <div className="results-metric-label">Reveals</div>
           <div className="results-metric-value">{result.reveals?.length ?? 0}</div>
-          <div className="results-metric-sub">shown in run</div>
+          <div className="results-metric-sub">{t.resultsRevealsSub}</div>
         </div>
       </div>
 
@@ -505,6 +520,17 @@ export function ResultsScreen({
               )}
             </>
           )}
+          {runReveals.length > 0 && (
+            <div className="history-reveal-list results-reveal-list">
+              <span className="history-reveal-label">{t.historyRevealsLabel}</span>
+              {runReveals.map((r) => (
+                <ruby key={`${r.vocab}-${r.furigana}`} className="history-reveal" lang="ja">
+                  {r.vocab}
+                  <rt>{r.furigana}</rt>
+                </ruby>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -523,9 +549,15 @@ export function ResultsScreen({
               <HistoryTableHead language={language} />
               <tbody>
                 {history.slice(0, RECENT_RUNS_SHOWN).map((item) => (
-                  <tr key={item.id}>
-                    <HistoryCells item={item} language={language} />
-                  </tr>
+                  <HistoryRunRow
+                    key={item.id}
+                    item={item}
+                    language={language}
+                    isPersonalBest={bestIdByMode.get(item.modeLabel) === item.id}
+                    expanded={expandedRunId === item.id}
+                    onToggle={() => setExpandedRunId(expandedRunId === item.id ? null : item.id)}
+                    onRetrySentences={onRetrySentences}
+                  />
                 ))}
               </tbody>
             </table>

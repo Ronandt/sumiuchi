@@ -21,6 +21,7 @@ import type {
   RunResult,
   SentenceItem,
   SessionMode,
+  TextSegment,
   UserSettings,
   WordReveal,
 } from './types';
@@ -33,6 +34,7 @@ import {
   processKeystroke,
 } from './engine/typingEngine';
 import { JIS_KANA_CODE_MAP } from './engine/jisKanaTable';
+import { shouldShowFurigana } from './engine/furigana';
 import { alignToActiveKana } from './engine/textAlignment';
 import { classifySentence } from './engine/difficulty';
 import { getSentencesByCategory } from './data/sentences';
@@ -348,6 +350,7 @@ export default function App() {
   const kpmHistoryRef = useRef<number[]>([]);
   const typedSentencesRef = useRef<SentenceItem[]>([]);
   const revealsRef = useRef<WordReveal[]>([]);
+  const revealedSegKeysRef = useRef<Set<string>>(new Set());
   const lastSampledSecRef = useRef<number>(0);
   const countersRef = useRef<SessionCounters>(EMPTY_COUNTERS);
   const engineStateRef = useRef<EngineState>(engineState);
@@ -450,6 +453,7 @@ export default function App() {
       kpmHistoryRef.current = [];
       typedSentencesRef.current = [];
       revealsRef.current = [];
+      revealedSegKeysRef.current.clear();
       lastSampledSecRef.current = 0;
       countersRef.current = { ...EMPTY_COUNTERS, mistypedKana: {} };
       queueRef.current = runQueue;
@@ -850,6 +854,30 @@ export default function App() {
     }
   }, []);
 
+  const recordWordReveal = useCallback(
+    (sentence: SentenceItem, segment: TextSegment) => {
+      if (settings.showKana) return;
+      if (segment.kind !== 'kanji' || !segment.reading) return;
+      if (shouldShowFurigana(segment, sentence, settings.furigana)) return;
+
+      //count each kanji occurrence once per run
+      const segKey = `${queueIndexRef.current}:${sentence.id}:${segment.kanaStart}-${segment.kanaEnd}`;
+      if (revealedSegKeysRef.current.has(segKey)) return;
+      revealedSegKeysRef.current.add(segKey);
+
+      revealsRef.current.push({
+        sentenceText: sentence.text,
+        vocab: segment.text,
+        furigana: segment.reading,
+        difficulty: sentence.difficulty,
+      });
+      if (!typedSentencesRef.current.some((s) => s.text === sentence.text)) {
+        typedSentencesRef.current.push(sentence);
+      }
+    },
+    [settings.furigana, settings.showKana]
+  );
+
   const handleSpacePeek = useCallback(() => {
     if (settings.showKana && settings.showRomaji) return;
 
@@ -866,20 +894,12 @@ export default function App() {
         currentEngine.kanaIndex < segment.kanaEnd
     );
 
-    if (activeSegment?.kind === 'kanji' && activeSegment.reading) {
-      revealsRef.current.push({
-        sentenceText: currentEngine.sentence.text,
-        vocab: activeSegment.text,
-        furigana: activeSegment.reading,
-        difficulty: currentEngine.sentence.difficulty,
-      });
-      if (!typedSentencesRef.current.some((sentence) => sentence.text === currentEngine.sentence.text)) {
-        typedSentencesRef.current.push(currentEngine.sentence);
-      }
+    if (activeSegment) {
+      recordWordReveal(currentEngine.sentence, activeSegment);
     }
 
     setPeekTrigger((n) => n + 1);
-  }, [settings.includePunctuation, settings.showKana, settings.showRomaji]);
+  }, [recordWordReveal, settings.includePunctuation, settings.showKana, settings.showRomaji]);
 
   const handleRomajiKey = useCallback(
     (key: string) => {
@@ -1080,7 +1100,7 @@ export default function App() {
 
       if (e.key === ' ') {
         e.preventDefault();
-        handleSpacePeek();
+        if (!e.repeat) handleSpacePeek();
         return;
       }
 
@@ -1272,17 +1292,14 @@ export default function App() {
 
   const handleRetrySentences = useCallback(
     (sentencesToRetry: SentenceItem[]) => {
-      const valid = sentencesToRetry.filter(
-        (s) => normalizeKana(s.kana, settings.includePunctuation).length > 0
-      );
+      const valid = sentencesToRetry
+        .filter((s) => normalizeKana(s.kana, settings.includePunctuation).length > 0)
+        .slice(0, 30);
       if (valid.length === 0) return;
 
       const nextCategory: CategoryId =
         valid[0].category && valid[0].category !== 'words' ? valid[0].category : 'custom';
-      const nextMode: SessionMode =
-        valid.length === 1
-          ? { type: 'sentences', count: 1 }
-          : { type: 'sentences', count: valid.length as 1 | 5 | 10 | 20 };
+      const nextMode: SessionMode = { type: 'sentences', count: valid.length };
 
       setShowHistoryModal(false);
       setCategory(nextCategory);
@@ -1384,11 +1401,13 @@ export default function App() {
             language={settings.language}
             onRestart={() => resetSession()}
             onRetry={retryRun}
+            onRetrySentences={handleRetrySentences}
             onClearHistory={handleClearHistory}
           />
         ) : (
           <TypingStage
             engineState={engineState}
+            lineIndex={queueIndex}
             nextSentence={nextSentence}
             isFlowMode={isFlowMode}
             flowPrevSentences={flowPrevSentences}
@@ -1420,6 +1439,7 @@ export default function App() {
             onSpacePeek={handleSpacePeek}
             onTouchKeyboardClosed={() => setIsFocusActive(false)}
             onTriggerPeek={handleSpacePeek}
+            onRecordReveal={recordWordReveal}
             onRestart={() => resetSession()}
             onSkip={handleSkipSentence}
             onFinishEndless={() => finishSession(countersRef.current)}

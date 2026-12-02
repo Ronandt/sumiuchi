@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import type { CategoryId, RunResult } from '../types';
+import { Fragment, type ReactNode } from 'react';
+import type { CategoryId, RunResult, SentenceItem, WordReveal } from '../types';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
 
 //shared history table bits for Results and HistoryModal
@@ -65,7 +65,146 @@ export function HistoryCells({ item, language, dateLead, isPersonalBest = false 
       <td className="num muted-num">
         {language === 'en' ? item.sentencesCompleted : `${item.sentencesCompleted}文`}
       </td>
-      <td className="num muted-num">{item.reveals?.length ?? 0}</td>
+      <td className="num muted-num">
+        {(item.reveals?.length ?? 0) > 0 ? (
+          item.reveals!.length
+        ) : (
+          <span className="muted">—</span>
+        )}
+      </td>
     </>
+  );
+}
+
+//PB badge goes on the fastest run of each mode
+export function getBestIdByMode(history: RunResult[]): Map<string, string> {
+  const best = new Map<string, RunResult>();
+  for (const item of history) {
+    const cur = best.get(item.modeLabel);
+    if (!cur || item.kpm > cur.kpm) best.set(item.modeLabel, item);
+  }
+  return new Map([...best].map(([mode, item]) => [mode, item.id]));
+}
+
+interface HistoryRunRowProps {
+  item: RunResult;
+  language: UiLanguage;
+  isPersonalBest?: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  onRetrySentences?: (sentences: SentenceItem[]) => void;
+}
+
+//one run: summary row + expandable lines with their revealed readings
+export function HistoryRunRow({
+  item,
+  language,
+  isPersonalBest = false,
+  expanded,
+  onToggle,
+  onRetrySentences,
+}: HistoryRunRowProps) {
+  const t = getUiCopy(language);
+  const sentences = item.sentences ?? [];
+  const canExpand = sentences.length > 0;
+  const isOpen = canExpand && expanded;
+
+  const revealsByText = new Map<string, WordReveal[]>();
+  const seenRevealKeysByText = new Map<string, Set<string>>();
+  for (const r of Array.isArray(item.reveals) ? item.reveals : []) {
+    if (!r.vocab || !r.furigana) continue;
+    let seen = seenRevealKeysByText.get(r.sentenceText);
+    if (!seen) {
+      seen = new Set<string>();
+      seenRevealKeysByText.set(r.sentenceText, seen);
+    }
+    const key = `${r.vocab}\t${r.furigana}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const list = revealsByText.get(r.sentenceText);
+    if (list) list.push(r);
+    else revealsByText.set(r.sentenceText, [r]);
+  }
+
+  return (
+    <Fragment>
+      <tr
+        className={canExpand ? `history-row-expandable ${isOpen ? 'is-expanded' : ''}` : undefined}
+        onClick={canExpand ? onToggle : undefined}
+        title={canExpand ? t.historyExpandHint : undefined}
+        aria-expanded={canExpand ? isOpen : undefined}
+        data-history-row={item.id}
+      >
+        <HistoryCells
+          item={item}
+          language={language}
+          isPersonalBest={isPersonalBest}
+          dateLead={
+            canExpand && (
+              <span className="history-chevron" aria-hidden="true">
+                {isOpen ? '▾' : '▸'}
+              </span>
+            )
+          }
+        />
+      </tr>
+      {isOpen && (
+        <tr className="history-drawer-row">
+          <td colSpan={HISTORY_COLUMN_COUNT}>
+            <div className="history-drawer" data-history-drawer={item.id}>
+              {sentences.length > 1 && onRetrySentences && (
+                <div className="history-drawer-top">
+                  <span>{language === 'en' ? `${sentences.length} lines` : `${sentences.length}文`}</span>
+                  <button
+                    type="button"
+                    className="history-retry-btn"
+                    onClick={() => onRetrySentences(sentences)}
+                    data-history-retry-all="true"
+                  >
+                    {t.historyRetryAll}
+                  </button>
+                </div>
+              )}
+              <ul className="history-sentence-list">
+                {sentences.map((sent, idx) => {
+                  const reveals = revealsByText.get(sent.text) ?? [];
+                  return (
+                    <li key={`${item.id}-${idx}`} className="history-sentence-item">
+                      <div className="history-sentence-main">
+                        <p className="history-sentence-text" lang="ja">
+                          {sent.text}
+                        </p>
+                        {sent.source && <p className="history-sentence-source">{sent.source}</p>}
+                        {reveals.length > 0 && (
+                          <p className="history-reveal-list" lang="ja">
+                            <span className="history-reveal-label">{t.historyRevealsLabel}</span>
+                            {reveals.map((r, i) => (
+                              <ruby key={i} className="history-reveal">
+                                {r.vocab}
+                                <rt>{r.furigana}</rt>
+                              </ruby>
+                            ))}
+                          </p>
+                        )}
+                      </div>
+                      {onRetrySentences && (
+                        <button
+                          type="button"
+                          className="history-retry-btn"
+                          onClick={() => onRetrySentences([sent])}
+                          data-history-retry-single="true"
+                        >
+                          {t.historyRetry}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </td>
+        </tr>
+      )}
+    </Fragment>
   );
 }

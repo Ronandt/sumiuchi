@@ -1,5 +1,5 @@
-import { Fragment, useMemo, useState } from 'react';
-import type { RunResult, SentenceItem, WordReveal } from '../types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { RunResult, SentenceItem } from '../types';
 import type { PersonalBestsMap } from '../utils/storage';
 import {
   computeLevel,
@@ -10,7 +10,7 @@ import {
 import { getRevealCounts } from '../utils/revealStats';
 import { isGoogleSyncConfigured, type GoogleUserInfo } from '../utils/googleDriveSync';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
-import { HISTORY_COLUMN_COUNT, HistoryCells, HistoryTableHead } from './HistoryTable';
+import { HistoryRunRow, HistoryTableHead } from './HistoryTable';
 
 interface HistoryModalProps {
   history: RunResult[];
@@ -73,71 +73,94 @@ export function HistoryModal({
   //clearing is permanent, so it takes a second click
   const [confirmClear, setConfirmClear] = useState(false);
   const [exportStatus, setExportStatus] = useState<'copied' | 'error' | null>(null);
+  const exportTimerRef = useRef<number | null>(null);
   const levelInfo = computeLevel(profileStats.totalChars);
   const avgWpm = getAverageWpm(profileStats);
   const avgKpm = getAverageKpm(profileStats);
   const driveSyncEnabled = isGoogleSyncConfigured();
   const revealedWords = useMemo(() => getRevealCounts(history), [history]);
-  const exportReveals = async () => {
+
+  useEffect(() => {
     setExportStatus(null);
-    const rows = revealedWords.map(({ vocab, furigana }) => `${vocab}\t${furigana}`).join('\n');
+    if (exportTimerRef.current !== null) {
+      window.clearTimeout(exportTimerRef.current);
+      exportTimerRef.current = null;
+    }
+  }, [tab]);
+
+  useEffect(
+    () => () => {
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current);
+      }
+    },
+    []
+  );
+
+  const buildRevealsTsv = () =>
+    revealedWords.map(({ vocab, furigana }) => `${vocab}\t${furigana}`).join('\n');
+
+  const exportReveals = async () => {
+    if (exportTimerRef.current !== null) {
+      window.clearTimeout(exportTimerRef.current);
+      exportTimerRef.current = null;
+    }
+    setExportStatus(null);
     try {
-      await navigator.clipboard.writeText(rows);
+      await navigator.clipboard.writeText(buildRevealsTsv());
       setExportStatus('copied');
     } catch {
       setExportStatus('error');
     }
+    exportTimerRef.current = window.setTimeout(() => {
+      setExportStatus(null);
+      exportTimerRef.current = null;
+    }, 2500);
+  };
+
+  const downloadReveals = () => {
+    const blob = new Blob([buildRevealsTsv() + '\n'], { type: 'text/tab-separated-values;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sumiuchi-reveals.tsv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    //delay revoke so async downloaders (Safari/Firefox) don't read a dead URL
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const revealsContent = revealedWords.length === 0 ? (
     <div className="editorial-empty">{t.historyRevealsEmpty}</div>
   ) : (
-    <div className="profile-reveals-content">
-      <div className="profile-reveals-actions">
-        <span className="profile-reveals-copy-status" role="status" aria-live="polite">
-          {exportStatus === 'copied'
-            ? t.historyExportCopied
-            : exportStatus === 'error'
-              ? t.historyExportFailed
-              : ''}
-        </span>
-        <button
-          type="button"
-          className="editorial-btn-secondary"
-          onClick={exportReveals}
-          title="Copies vocabulary and furigana as tab-separated text"
-        >
-          {t.historyExportReveals}
-        </button>
-      </div>
-      <div className="history-table-wrap">
-        <table className="history-table profile-reveal-table">
-          <thead>
-            <tr>
-              <th>{t.historyRevealLevelLabel}</th>
-              <th>{t.historyRevealVocabLabel}</th>
-              <th>{t.historyRevealFuriganaLabel}</th>
-              <th className="num">{t.historyRevealCountLabel}</th>
+    <div className="history-table-wrap">
+      <table className="history-table profile-reveal-table">
+        <thead>
+          <tr>
+            <th>{t.historyRevealLevelLabel}</th>
+            <th>{t.historyRevealVocabLabel}</th>
+            <th>{t.historyRevealFuriganaLabel}</th>
+            <th className="num">{t.historyRevealCountLabel}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {revealedWords.map((reveal) => (
+            <tr key={`${reveal.vocab}\t${reveal.furigana}`}>
+              <td>
+                {reveal.level !== null ? (
+                  <span className={`meta-diff meta-diff-${reveal.level}`}>Lv.{reveal.level}</span>
+                ) : (
+                  <span className="muted">—</span>
+                )}
+              </td>
+              <td className="profile-reveal-vocab" lang="ja">{reveal.vocab}</td>
+              <td className="profile-reveal-reading" lang="ja">{reveal.furigana}</td>
+              <td className="num profile-reveal-count">{reveal.count.toLocaleString()}</td>
             </tr>
-          </thead>
-          <tbody>
-            {revealedWords.map((reveal) => (
-              <tr key={reveal.vocab}>
-                <td>
-                  {reveal.level !== null ? (
-                    <span className={`meta-diff meta-diff-${reveal.level}`}>Lv.{reveal.level}</span>
-                  ) : (
-                    <span className="muted">—</span>
-                  )}
-                </td>
-                <td className="profile-reveal-vocab" lang="ja">{reveal.vocab}</td>
-                <td className="profile-reveal-reading" lang="ja">{reveal.furigana}</td>
-                <td className="num profile-reveal-count">{reveal.count.toLocaleString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 
@@ -234,7 +257,9 @@ export function HistoryModal({
                 setConfirmClear(false);
               }}
             >
-              {t.historyTabReveals}
+              {revealedWords.length > 0
+                ? `${t.historyTabReveals} (${revealedWords.length})`
+                : t.historyTabReveals}
             </button>
           </div>
           {driveSyncEnabled && (
@@ -399,120 +424,17 @@ export function HistoryModal({
               <table className="history-table">
                 <HistoryTableHead language={language} />
                 <tbody>
-                  {history.map((item) => {
-                    const reveals = Array.isArray(item.reveals) ? item.reveals : [];
-                    const revealsBySentenceText = new Map<string, WordReveal[]>();
-                    for (const reveal of reveals) {
-                      const sentenceReveals = revealsBySentenceText.get(reveal.sentenceText);
-                      if (sentenceReveals) sentenceReveals.push(reveal);
-                      else revealsBySentenceText.set(reveal.sentenceText, [reveal]);
-                    }
-                    const hasSentences = Boolean(item.sentences && item.sentences.length > 0);
-                    const isExpanded = hasSentences && expandedId === item.id;
-                    const isPb = bestIdByMode.get(item.modeLabel) === item.id;
-                    return (
-                      <Fragment key={item.id}>
-                        <tr
-                          className={
-                            hasSentences
-                              ? `history-row-expandable ${isExpanded ? 'is-expanded' : ''}`
-                              : undefined
-                          }
-                          onClick={
-                            hasSentences
-                              ? () => setExpandedId(isExpanded ? null : item.id)
-                              : undefined
-                          }
-                          title={hasSentences ? t.historyExpandHint : undefined}
-                          aria-expanded={hasSentences ? isExpanded : undefined}
-                          data-history-row={item.id}
-                        >
-                          <HistoryCells
-                            item={item}
-                            language={language}
-                            isPersonalBest={isPb}
-                            dateLead={
-                              hasSentences && (
-                                <span className="history-chevron" aria-hidden="true">
-                                  {isExpanded ? '▾' : '▸'}
-                                </span>
-                              )
-                            }
-                          />
-                        </tr>
-                        {isExpanded && item.sentences && (
-                          <tr className="history-drawer-row">
-                            <td colSpan={HISTORY_COLUMN_COUNT}>
-                              <div className="history-drawer" data-history-drawer={item.id}>
-                                {item.sentences.length > 1 && (
-                                  <div className="history-drawer-top">
-                                    <span className="panel-subtitle">
-                                      {language === 'en'
-                                        ? `${item.sentences.length} lines`
-                                        : `${item.sentences.length}文`}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      className="history-retry-btn"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onRetrySentences(item.sentences!);
-                                      }}
-                                      data-history-retry-all="true"
-                                    >
-                                      {t.historyRetryAll}
-                                    </button>
-                                  </div>
-                                )}
-                                <div className="history-sentence-list">
-                                  {item.sentences.map((sent, idx) => (
-                                    <div key={`${item.id}-${idx}`} className="history-sentence-item">
-                                      <div className="history-sentence-info">
-                                        <span className="history-sentence-text" lang="ja">
-                                          {sent.text}
-                                        </span>
-                                        {sent.source && (
-                                          <span className="history-sentence-source">{sent.source}</span>
-                                        )}
-                                        {revealsBySentenceText.has(sent.text) && (
-                                          <div className="history-reveal-list">
-                                            <span className="history-reveal-heading">{t.historyRevealsLabel}</span>
-                                            {(revealsBySentenceText.get(sent.text) ?? []).map(
-                                              (reveal, revealIndex) => (
-                                                <div
-                                                  key={`${item.id}-${idx}-${revealIndex}`}
-                                                  className="history-reveal-row"
-                                                  lang="ja"
-                                                >
-                                                  <span className="history-reveal-vocab">{reveal.vocab}</span>
-                                                  <span className="history-reveal-reading">{reveal.furigana}</span>
-                                                </div>
-                                              )
-                                            )}
-                                          </div>
-                                        )}
-                                      </div>
-                                      <button
-                                        type="button"
-                                        className="history-retry-btn"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          onRetrySentences([sent]);
-                                        }}
-                                        data-history-retry-single="true"
-                                      >
-                                        {t.historyRetry}
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
+                  {history.map((item) => (
+                    <HistoryRunRow
+                      key={item.id}
+                      item={item}
+                      language={language}
+                      isPersonalBest={bestIdByMode.get(item.modeLabel) === item.id}
+                      expanded={expandedId === item.id}
+                      onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
+                      onRetrySentences={onRetrySentences}
+                    />
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -547,6 +469,30 @@ export function HistoryModal({
                 {t.historyClearAll}
               </button>
             )
+          ) : tab === 'reveals' && revealedWords.length > 0 ? (
+            <div className="profile-reveals-actions">
+              <button
+                type="button"
+                className="editorial-btn-secondary"
+                onClick={exportReveals}
+                title={t.historyExportRevealsTitle}
+              >
+                {t.historyExportReveals}
+              </button>
+              <button
+                type="button"
+                className="editorial-btn-secondary"
+                onClick={downloadReveals}
+                title={t.historyDownloadRevealsTitle}
+              >
+                {t.historyDownloadReveals}
+              </button>
+              {exportStatus && (
+                <span className="profile-reveals-copy-status" role="status" aria-live="polite">
+                  {exportStatus === 'copied' ? t.historyExportCopied : t.historyExportFailed}
+                </span>
+              )}
+            </div>
           ) : (
             <span />
           )}

@@ -7,14 +7,8 @@ export interface RevealCount {
   level: number | null;
 }
 
-interface RevealCountAccumulator extends Omit<RevealCount, 'level'> {
-  readingCounts: Map<string, number>;
-  mostCommonReadingCount: number;
-  level: number | null;
-}
-
 export function getRevealCounts(history: readonly RunResult[]): RevealCount[] {
-  const counts = new Map<string, RevealCountAccumulator>();
+  const counts = new Map<string, RevealCount>();
 
   for (const run of history) {
     const reveals = Array.isArray(run.reveals) ? run.reveals : [];
@@ -27,26 +21,19 @@ export function getRevealCounts(history: readonly RunResult[]): RevealCount[] {
     for (const reveal of reveals) {
       if (!reveal.vocab || !reveal.furigana) continue;
 
-      let entry = counts.get(reveal.vocab);
+      const key = `${reveal.vocab}\t${reveal.furigana}`;
+      let entry = counts.get(key);
       if (!entry) {
         entry = {
           vocab: reveal.vocab,
           furigana: reveal.furigana,
           count: 0,
-          readingCounts: new Map(),
-          mostCommonReadingCount: 0,
           level: null,
         };
-        counts.set(reveal.vocab, entry);
+        counts.set(key, entry);
       }
 
       entry.count++;
-      const readingCount = (entry.readingCounts.get(reveal.furigana) ?? 0) + 1;
-      entry.readingCounts.set(reveal.furigana, readingCount);
-      if (readingCount > entry.mostCommonReadingCount) {
-        entry.furigana = reveal.furigana;
-        entry.mostCommonReadingCount = readingCount;
-      }
 
       const level = reveal.difficulty ?? sentenceLevels.get(reveal.sentenceText);
       if (level !== undefined && (entry.level === null || level < entry.level)) {
@@ -55,14 +42,5 @@ export function getRevealCounts(history: readonly RunResult[]): RevealCount[] {
     }
   }
 
-  const result: RevealCount[] = [];
-  for (const entry of counts.values()) {
-    result.push({
-      vocab: entry.vocab,
-      furigana: entry.furigana,
-      count: entry.count,
-      level: entry.level,
-    });
-  }
-  return result.sort((a, b) => b.count - a.count);
+  return Array.from(counts.values()).sort((a, b) => b.count - a.count);
 }

@@ -98,6 +98,7 @@ export interface UiCopy {
   resultsNewBest: string;
   resultsCorrectMistypes: (correct: number, mistypes: number) => string;
   resultsMaxStreakSub: string;
+  resultsRevealsSub: string;
   resultsKpmChartTitle: string;
   resultsMistypedTitle: string;
   resultsMistypedSub: string;
@@ -142,6 +143,9 @@ export interface UiCopy {
   historyRevealCountLabel: string;
   historyRevealsEmpty: string;
   historyExportReveals: string;
+  historyExportRevealsTitle: string;
+  historyDownloadReveals: string;
+  historyDownloadRevealsTitle: string;
   historyExportCopied: string;
   historyExportFailed: string;
   customTitle: string;
@@ -321,6 +325,7 @@ const JA_COPY: UiCopy = {
   resultsNewBest: 'NEW BEST',
   resultsCorrectMistypes: (correct, mistypes) => `${correct} 正打 / ${mistypes} ミス`,
   resultsMaxStreakSub: '連続正打',
+  resultsRevealsSub: '今回の表示回数',
   resultsKpmChartTitle: 'KPM 推移',
   resultsMistypedTitle: '苦手な仮名',
   resultsMistypedSub: 'ミスタイプ内訳',
@@ -335,7 +340,7 @@ const JA_COPY: UiCopy = {
   shareCopyImage: '画像をコピー',
   shareDownload: '保存',
   shareCopyText: 'テキストをコピー',
-  resultsShareText: (kpm, accuracy, label, reveals) => `墨打で ${kpm} KPM（正確率 ${accuracy}%）· ${label} · Reveals: ${reveals}`,
+  resultsShareText: (kpm, accuracy, label, reveals) => `墨打で ${kpm} KPM（正確率 ${accuracy}%）· ${label} · 読み表示 ${reveals}回`,
   resultsSourcePrefix: '出典: ',
   resultsRecentTitle: '最近の記録',
   resultsClearHistory: '履歴をクリア',
@@ -346,7 +351,7 @@ const JA_COPY: UiCopy = {
   colWpm: 'WPM',
   colAccuracy: '正確率',
   colCompleted: '完了文',
-  colReveals: 'Reveals',
+  colReveals: '読み表示',
   historyTitle: 'プロフィール',
   historyBestWpmSub: '総合ベスト時',
   historyBestAccSub: '総合ベスト時',
@@ -355,16 +360,19 @@ const JA_COPY: UiCopy = {
   historyRetry: '再挑戦',
   historyRetryAll: 'すべて再挑戦',
   historyExpandHint: 'クリックして文を表示',
-  historyTabReveals: 'Reveals',
-  historyRevealsLabel: 'Reveals',
-  historyRevealLevelLabel: 'Level',
-  historyRevealVocabLabel: 'Vocabulary',
-  historyRevealFuriganaLabel: 'Furigana',
-  historyRevealCountLabel: 'Count',
-  historyRevealsEmpty: 'No revealed words yet. Reveal a reading during a run to see it here.',
-  historyExportReveals: 'Export reveals',
-  historyExportCopied: 'Copied to clipboard',
-  historyExportFailed: 'Could not copy to clipboard',
+  historyTabReveals: '読み表示',
+  historyRevealsLabel: '読み表示',
+  historyRevealLevelLabel: 'レベル',
+  historyRevealVocabLabel: '語句',
+  historyRevealFuriganaLabel: '読み',
+  historyRevealCountLabel: '回数',
+  historyRevealsEmpty: 'まだ読み表示の履歴がありません。練習中に読みを表示するとここに記録されます。',
+  historyExportReveals: 'TSVをコピー',
+  historyExportRevealsTitle: '語句と読みをタブ区切り（TSV）でクリップボードにコピー',
+  historyDownloadReveals: 'TSVを保存',
+  historyDownloadRevealsTitle: '語句と読みをTSVファイルとしてダウンロード（Anki向け）',
+  historyExportCopied: 'コピーしました',
+  historyExportFailed: 'コピーできませんでした',
   customTitle: 'カスタムテキストで練習',
   customTipFuriganaTitle: 'ふりがな形式',
   customTipPipeTitle: 'パイプ区切り（1行1文）',
@@ -585,6 +593,7 @@ const EN_COPY: UiCopy = {
   resultsNewBest: 'NEW BEST',
   resultsCorrectMistypes: (correct, mistypes) => `${correct} correct / ${mistypes} missed`,
   resultsMaxStreakSub: 'best streak',
+  resultsRevealsSub: 'shown in run',
   resultsKpmChartTitle: 'KPM over time',
   resultsMistypedTitle: 'Most mistyped kana',
   resultsMistypedSub: 'error breakdown',
@@ -626,7 +635,10 @@ const EN_COPY: UiCopy = {
   historyRevealFuriganaLabel: 'Furigana',
   historyRevealCountLabel: 'Count',
   historyRevealsEmpty: 'No revealed words yet. Reveal a reading during a run to see it here.',
-  historyExportReveals: 'Export reveals',
+  historyExportReveals: 'Copy TSV',
+  historyExportRevealsTitle: 'Copy vocabulary and furigana as tab-separated text',
+  historyDownloadReveals: 'Download TSV',
+  historyDownloadRevealsTitle: 'Download vocabulary and furigana as a .tsv file (for Anki)',
   historyExportCopied: 'Copied to clipboard',
   historyExportFailed: 'Could not copy to clipboard',
   customTitle: 'Custom text',

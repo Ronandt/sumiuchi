@@ -24,7 +24,7 @@ export interface SentenceItem {
 
 export type SessionMode =
   | { type: 'time'; seconds: 15 | 30 | 60 | 120 }
-  | { type: 'sentences'; count: 1 | 5 | 10 | 20 }
+  | { type: 'sentences'; count: number }
   | { type: 'words'; count: 10 | 25 | 50 | 100 }
   | { type: 'endless' };
 

@@ -25,6 +25,7 @@ import { formatLevelRange } from '../data/sentences';
 
 interface TypingStageProps {
   engineState: EngineState;
+  lineIndex?: number;
   nextSentence: SentenceItem | null;
   //3-line upward-scrolling paragraph
   isFlowMode?: boolean;
@@ -53,6 +54,7 @@ interface TypingStageProps {
   //bring back chrome focus mode hid (no mouse to move)
   onTouchKeyboardClosed: () => void;
   onTriggerPeek: () => void;
+  onRecordReveal?: (sentence: SentenceItem, segment: TextSegment) => void;
   onRestart: () => void;
   onSkip: () => void;
   onFinishEndless: () => void;
@@ -60,6 +62,7 @@ interface TypingStageProps {
 
 export function TypingStage({
   engineState,
+  lineIndex = 0,
   nextSentence,
   isFlowMode = false,
   flowPrevSentences = [],
@@ -85,6 +88,7 @@ export function TypingStage({
   onSpacePeek,
   onTouchKeyboardClosed,
   onTriggerPeek,
+  onRecordReveal,
   onRestart,
   onSkip,
   onFinishEndless,
@@ -265,6 +269,10 @@ export function TypingStage({
   const [consecutiveMistypesOnSeg, setConsecutiveMistypesOnSeg] = useState(0);
 
   useEffect(() => {
+    setPeekedSegKey(null);
+  }, [engineState.sentence.id, lineIndex]);
+
+  useEffect(() => {
     if (peekTrigger === 0) {
       setPeekedSegKey(null);
       return;
@@ -433,7 +441,12 @@ export function TypingStage({
         stateClass === 'current' && errorFlash,
         isSegPeeked,
         isTouch && seg.kind === 'kanji' && Boolean(seg.reading)
-          ? () => setPeekedSegKey((prev) => (prev === segKey ? null : segKey))
+          ? () => {
+              if (peekedSegKey !== segKey) {
+                onRecordReveal?.(engineState.sentence, seg);
+              }
+              setPeekedSegKey((prev) => (prev === segKey ? null : segKey));
+            }
           : undefined
       );
     });
