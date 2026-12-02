@@ -505,19 +505,29 @@ const ALT_READING_RULES: readonly AltReadingRule[] = [
   { surface: '暖', readings: ['あたた', 'あった'], nextChars: 'か' },
 ];
 
+function hasPotentialAltReading(text: string): boolean {
+  for (const rule of ALT_READING_RULES) {
+    if (text.includes(rule.surface)) return true;
+  }
+  return false;
+}
+
 function getAlternateKanaCandidates(
   sentence: SentenceItem,
   normalizedKana: string,
   kanaIndex: number,
   includePunctuation: boolean,
-  segments = alignToActiveKana(sentence.text, sentence.kana, normalizedKana, includePunctuation),
+  segments?: ReturnType<typeof alignToActiveKana>,
 ): Array<{ swappedKana: string; currentRemaining: string; altRemaining: string }> {
+  if (!hasPotentialAltReading(sentence.text)) return [];
+  const resolvedSegments =
+    segments ?? alignToActiveKana(sentence.text, sentence.kana, normalizedKana, includePunctuation);
   const segIndices: number[] = [];
-  const activeIdx = segments.findIndex(
+  const activeIdx = resolvedSegments.findIndex(
     (s) => s.kanaStart <= kanaIndex && kanaIndex < s.kanaEnd,
   );
   if (activeIdx !== -1) segIndices.push(activeIdx);
-  const justEndedIdx = segments.findIndex(
+  const justEndedIdx = resolvedSegments.findIndex(
     (s) => s.kind === 'kanji' && s.kanaEnd === kanaIndex && s.kanaEnd > s.kanaStart,
   );
   if (justEndedIdx !== -1 && !segIndices.includes(justEndedIdx)) {
@@ -528,11 +538,11 @@ function getAlternateKanaCandidates(
   const out: Array<{ swappedKana: string; currentRemaining: string; altRemaining: string }> = [];
 
   for (const segIndex of segIndices) {
-    const seg = segments[segIndex];
+    const seg = resolvedSegments[segIndex];
     if (seg.kind !== 'kanji') continue;
 
     const currentReading = normalizedKana.slice(seg.kanaStart, seg.kanaEnd);
-    const nextSurfaceChar = segments[segIndex + 1]?.text[0] ?? '';
+    const nextSurfaceChar = resolvedSegments[segIndex + 1]?.text[0] ?? '';
     const typedPrefix = normalizedKana.slice(seg.kanaStart, kanaIndex);
     const currentRemaining = currentReading.slice(typedPrefix.length);
 
@@ -807,6 +817,38 @@ function tryAdvanceKana(
   return { accepted: false, kanaIndex, pendingRomaji: pendingKana, committedRomaji: '' };
 }
 
+function tryAdvanceKanaWithPending(
+  kana: string,
+  kanaIndex: number,
+  pendingKana: string,
+  code: string,
+  shiftKey: boolean,
+  rawKey: string,
+): AdvanceResult {
+  const direct = tryAdvanceKana(kana, kanaIndex, pendingKana, code, shiftKey, rawKey);
+  if (direct.accepted || pendingKana.length === 0) {
+    return direct;
+  }
+
+  //replay pending base kana (e.g. そ on 依存 いぞん->いそん) onto the alternate reading
+  const replay = tryAdvanceKana(kana, kanaIndex, '', '', false, pendingKana);
+  if (!replay.accepted) {
+    return direct;
+  }
+
+  const next = tryAdvanceKana(kana, replay.kanaIndex, replay.pendingRomaji, code, shiftKey, rawKey);
+  if (!next.accepted) {
+    return direct;
+  }
+
+  return {
+    accepted: true,
+    kanaIndex: next.kanaIndex,
+    pendingRomaji: next.pendingRomaji,
+    committedRomaji: replay.committedRomaji + next.committedRomaji,
+  };
+}
+
 export function processKanaKeystroke(
   state: EngineState,
   code: string,
@@ -842,7 +884,7 @@ export function processKanaKeystroke(
       includePunctuation,
     );
     for (const cand of candidates) {
-      const attempt = tryAdvanceKana(
+      const attempt = tryAdvanceKanaWithPending(
         cand.swappedKana,
         state.kanaIndex,
         state.pendingRomaji,
@@ -986,16 +1028,17 @@ export function processImeInput(
   let offset = 0;
 
   while (offset < committedText.length && kanaIndex < normalizedKana.length) {
-    const ch = committedText[offset];
+    const cp = committedText.codePointAt(offset);
+    const ch = cp !== undefined ? String.fromCodePoint(cp) : committedText[offset];
 
     //skip spaces and display-only ・ (including full-width spaces etc in words mode)
     if (ch === ' ' || ch === '\u3000' || ch === '・' || /\s/.test(ch)) {
-      offset++;
+      offset += ch.length;
       continue;
     }
 
     if (!includePunctuation && JAPANESE_PUNCTUATION_TEST_REGEX.test(ch)) {
-      offset++;
+      offset += ch.length;
       continue;
     }
 
@@ -1020,7 +1063,7 @@ export function processImeInput(
 
         kanaIndex = nextKanaIndex;
         offset += segLen;
-        acceptedChars += segLen;
+        acceptedChars += Array.from(activeSeg.text).length;
         continue;
       }
     }
@@ -1041,7 +1084,7 @@ export function processImeInput(
         lastMistypedKey = null;
 
         kanaIndex = nextKanaIndex;
-        offset += 1;
+        offset += ch.length;
         acceptedChars += 1;
         continue;
       }
@@ -1055,14 +1098,16 @@ export function processImeInput(
       );
       if (altCandidates.length > 0) {
         const restNorm = normalizeKana(committedText.slice(offset), includePunctuation);
-        const altMatch = altCandidates.find(
-          (c) =>
-            !restNorm.startsWith(c.currentRemaining) &&
-            restNorm.startsWith(c.altRemaining),
-        );
-        if (altMatch) {
-          normalizedKana = altMatch.swappedKana;
-          segments = alignToActiveKana(state.sentence.text, state.sentence.kana, normalizedKana, includePunctuation);
+        if (restNorm.length > 0 && !normalizedKana.startsWith(restNorm, kanaIndex)) {
+          const altMatch = altCandidates.find(
+            (c) =>
+              c.swappedKana.startsWith(restNorm, kanaIndex) ||
+              (c.altRemaining.length > 0 && restNorm.startsWith(c.altRemaining)),
+          );
+          if (altMatch) {
+            normalizedKana = altMatch.swappedKana;
+            segments = alignToActiveKana(state.sentence.text, state.sentence.kana, normalizedKana, includePunctuation);
+          }
         }
       }
 
@@ -1096,7 +1141,7 @@ export function processImeInput(
       }
     }
 
-    //mismatch -> count error and move past so we don't get stuck
+    //mismatch -> count error and move past full Unicode code point so we don't get stuck
     const token = getCurrentKanaToken(normalizedKana, kanaIndex);
     if (token) {
       mistypedKana[token] = (mistypedKana[token] ?? 0) + 1;
@@ -1106,7 +1151,7 @@ export function processImeInput(
     streak = 0;
     lastErrorAt = Date.now();
     lastMistypedKey = ch;
-    offset += 1;
+    offset += ch.length;
   }
 
   const isComplete = kanaIndex >= normalizedKana.length;

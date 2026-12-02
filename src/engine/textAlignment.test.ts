@@ -411,4 +411,39 @@ describe('alignToActiveKana (words mode gaps)', () => {
     }
     expect(broken).toEqual([]);
   });
+
+  it('preserves word gaps across multiple alternate-reading swaps of differing lengths', () => {
+    const segsNetZero = alignToActiveKana(
+      '私　青空　明日',
+      'わたし　あおぞら　あした',
+      'わたくしあおぞらあす',
+      true,
+    );
+    expect(segsNetZero.filter((s) => s.kind === 'kanji').map((s) => [s.text, s.reading])).toEqual([
+      ['私', 'わたくし'],
+      ['青空', 'あおぞら'],
+      ['明日', 'あす'],
+    ]);
+
+    const segsGrow = alignToActiveKana(
+      '私　頭　日本',
+      'わたし　あたま　にほん',
+      'わたくしあたまにっぽん',
+      true,
+    );
+    expect(segsGrow.filter((s) => s.kind === 'kanji').map((s) => [s.text, s.reading])).toEqual([
+      ['私', 'わたくし'],
+      ['頭', 'あたま'],
+      ['日本', 'にっぽん'],
+    ]);
+  });
+
+  it('keeps CJK Extension B surrogate-pair kanji intact as kanji segments', () => {
+    const segs = alignTextToKana('𠮟る。𠮷野家', 'しかる。よしのや', true);
+    const kanji = segs.filter((s) => s.kind === 'kanji').map((s) => [s.text, s.reading]);
+    expect(kanji).toEqual([
+      ['𠮟', 'しか'],
+      ['𠮷野家', 'よしのや'],
+    ]);
+  });
 });

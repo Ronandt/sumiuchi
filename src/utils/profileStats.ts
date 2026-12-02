@@ -90,18 +90,35 @@ export function recordRunInProfile(stats: ProfileStats, run: RunResult): Profile
   };
 }
 
-//conflict-free merge for multi-device drive sync
+//conflict-free convergent merge for multi-device drive sync
 export function mergeProfileStats(local: ProfileStats, remote: ProfileStats): ProfileStats {
-  const useRemoteSums = remote.totalRuns > local.totalRuns;
-  const totalRuns = Math.max(local.totalRuns, remote.totalRuns);
+  let kpmSum: number;
+  let wpmSum: number;
+  if (remote.totalRuns > local.totalRuns) {
+    kpmSum = remote.kpmSum;
+    wpmSum = remote.wpmSum;
+  } else if (local.totalRuns > remote.totalRuns) {
+    kpmSum = local.kpmSum;
+    wpmSum = local.wpmSum;
+  } else if (remote.updatedAt > local.updatedAt) {
+    kpmSum = remote.kpmSum;
+    wpmSum = remote.wpmSum;
+  } else if (local.updatedAt > remote.updatedAt) {
+    kpmSum = local.kpmSum;
+    wpmSum = local.wpmSum;
+  } else {
+    kpmSum = Math.max(local.kpmSum, remote.kpmSum);
+    wpmSum = Math.max(local.wpmSum, remote.wpmSum);
+  }
+
   return {
     version: 1,
     totalChars: Math.max(local.totalChars, remote.totalChars),
-    totalRuns,
+    totalRuns: Math.max(local.totalRuns, remote.totalRuns),
     bestKpm: Math.max(local.bestKpm, remote.bestKpm),
     bestWpm: Math.max(local.bestWpm, remote.bestWpm),
-    kpmSum: useRemoteSums ? remote.kpmSum : local.kpmSum,
-    wpmSum: useRemoteSums ? remote.wpmSum : local.wpmSum,
+    kpmSum,
+    wpmSum,
     updatedAt: Math.max(local.updatedAt, remote.updatedAt),
   };
 }

@@ -909,6 +909,57 @@ describe('direct JIS Kana input (processKanaKeystroke)', () => {
     expect(done.accepted).toBe(true);
     expect(done.completedSentence).toBe(true);
   });
+
+  it('supports JIS Kana alternate readings when primary has dakuten and alternate is unvoiced (依存/悪口)', () => {
+    // 依存: いぞん -> いそん (KeyE = い, KeyC = そ, KeyY = ん)
+    let izon = createEngineState(makeSentence('いぞん', '依存'), false);
+    izon = processKanaKeystroke(izon, 'KeyE', false, 'e').state;
+    const baseSo = processKanaKeystroke(izon, 'KeyC', false, 'c');
+    expect(baseSo.accepted).toBe(true);
+    expect(baseSo.state.pendingRomaji).toBe('そ');
+    const doneIzon = processKanaKeystroke(baseSo.state, 'KeyY', false, 'y');
+    expect(doneIzon.accepted).toBe(true);
+    expect(doneIzon.completedSentence).toBe(true);
+    expect(doneIzon.state.normalizedKana).toBe('いそん');
+
+    // 悪口: わるぐち -> わるくち (Digit0=わ, Period=る, KeyH=く, KeyA=ち)
+    let warukuchi = createEngineState(makeSentence('わるぐち', '悪口'), false);
+    warukuchi = processKanaKeystroke(warukuchi, 'Digit0', false, '0').state;
+    warukuchi = processKanaKeystroke(warukuchi, 'Period', false, '.').state;
+    const baseKu = processKanaKeystroke(warukuchi, 'KeyH', false, 'h');
+    expect(baseKu.accepted).toBe(true);
+    expect(baseKu.state.pendingRomaji).toBe('く');
+    const doneWaru = processKanaKeystroke(baseKu.state, 'KeyA', false, 'a');
+    expect(doneWaru.accepted).toBe(true);
+    expect(doneWaru.completedSentence).toBe(true);
+    expect(doneWaru.state.normalizedKana).toBe('わるくち');
+  });
+
+  it('supports single-kana IME flick commits for multi-character alternate readings and steps non-BMP mismatches once', () => {
+    // 私: わたし -> わたくし one kana at a time
+    let watakushi = createEngineState(makeSentence('わたし', '私'), false);
+    for (const ch of ['わ', 'た', 'く', 'し']) {
+      const res = processImeInput(watakushi, ch, false);
+      expect(res.mistypedChars).toBe(0);
+      watakushi = res.state;
+    }
+    expect(watakushi.isComplete).toBe(true);
+
+    // 日本: にほん -> にっぽん one kana at a time
+    let nippon = createEngineState(makeSentence('にほん', '日本'), false);
+    for (const ch of ['に', 'っ', 'ぽ', 'ん']) {
+      const res = processImeInput(nippon, ch, false);
+      expect(res.mistypedChars).toBe(0);
+      nippon = res.state;
+    }
+    expect(nippon.isComplete).toBe(true);
+
+    // Non-BMP mismatch counts as 1 mistype and keeps full surrogate pair
+    const s = createEngineState(makeSentence('あ'), false);
+    const mis = processImeInput(s, '𠮷', false);
+    expect(mis.mistypedChars).toBe(1);
+    expect(mis.state.lastMistypedKey).toBe('𠮷');
+  });
 });
 
 describe('word-final ん in words mode', () => {

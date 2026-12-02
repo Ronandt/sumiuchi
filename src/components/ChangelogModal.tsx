@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { CHANGELOG } from '../data/changelog';
 import { getUiCopy, type UiLanguage } from '../utils/i18n';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 interface ChangelogModalProps {
   language: UiLanguage;
@@ -14,16 +15,9 @@ export function ChangelogModal({
   closing = false,
 }: ChangelogModalProps) {
   const t = getUiCopy(language);
+  const cardRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const restoreTo = opener?.matches(':focus-visible') ? opener : null;
-    bodyRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (restoreTo && document.contains(restoreTo)) restoreTo.focus();
-    };
-  }, []);
+  const trapTab = useModalFocusTrap(cardRef, bodyRef);
 
   return (
     <div
@@ -35,7 +29,7 @@ export function ChangelogModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card modal-card-changelog">
+      <div className="modal-card modal-card-changelog" ref={cardRef} onKeyDown={trapTab}>
         <div className="modal-header">
           <h2 className="modal-title">{t.changelogTitle}</h2>
           <button type="button" className="modal-close" onClick={onClose} aria-label={t.btnClose}>

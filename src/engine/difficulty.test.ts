@@ -49,6 +49,13 @@ describe('isUncommonKanji (JIS Level 1 = common)', () => {
     expect(classifySentence('古い廃墟だった。').difficulty).toBe(3);
     expect(classifySentence('それは罠だ。').difficulty).toBe(3);
   });
+
+  it('recognizes CJK Extension A and Extension B kanji in isUncommonKanji and classifySentence', () => {
+    expect(isUncommonKanji('𠮟')).toBe(false); // variant of JIS-1 叱
+    expect(isUncommonKanji('𠮷')).toBe(true);
+    expect(isUncommonKanji('㐀')).toBe(true);
+    expect(classifySentence('𠮷野家で食べた。').difficulty).toBeGreaterThanOrEqual(4);
+  });
 });
 
 describe.runIf(hasPacks)('classifySentence matches scripts/extract-corpus.py', () => {

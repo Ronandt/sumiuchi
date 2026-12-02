@@ -36,14 +36,11 @@ function chunkCost(morae: Mora[]): number {
   return morae.length; //longer kun'yomi (*cough cough* こころざし) are possible but less likely
 }
 
-//mora counts per kanji or null when the reading can't be split sensibly
-export function splitReadingPerKanji(kana: string, kanjiCount: number): number[] | null {
-  const morae = splitMorae(kana);
+function splitMoraePerKanji(morae: Mora[], kanjiCount: number): number[] | null {
   const n = morae.length;
   if (kanjiCount <= 0 || n < kanjiCount) return null;
   if (kanjiCount === 1) return [n];
 
- 
   //using DP for actual problems???
   //best[k][i] = min cost to cover the first i morae with k chunks
   const best: number[][] = Array.from({ length: kanjiCount + 1 }, () => Array(n + 1).fill(Infinity));
@@ -73,6 +70,11 @@ export function splitReadingPerKanji(kana: string, kanjiCount: number): number[]
   return sizes;
 }
 
+//mora counts per kanji or null when the reading can't be split sensibly
+export function splitReadingPerKanji(kana: string, kanjiCount: number): number[] | null {
+  return splitMoraePerKanji(splitMorae(kana), kanjiCount);
+}
+
 //returns 0..100 fill % for a kanji run after typedKana chars of its reading are typed
 export function kanjiFillPercent(kana: string, typedKana: number, kanjiCount: number): number {
   const morae = splitMorae(kana);
@@ -82,7 +84,7 @@ export function kanjiFillPercent(kana: string, typedKana: number, kanjiCount: nu
   while (typedMorae < morae.length && morae[typedMorae].end <= typedKana) typedMorae++;
   if (typedMorae >= morae.length) return 100;
 
-  const sizes = splitReadingPerKanji(kana, kanjiCount);
+  const sizes = splitMoraePerKanji(morae, kanjiCount);
   if (!sizes) return Math.round((typedMorae / morae.length) * 100);
 
   let kanjiDone = 0;

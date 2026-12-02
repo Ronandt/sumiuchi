@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { SentenceItem } from '../types';
 import {
   parseCustomTextAsync,
@@ -12,6 +12,7 @@ import {
   type EpubImportStage,
 } from '../utils/epubImporter';
 import { getUiCopy, type UiLanguage } from '../utils/i18n';
+import { getNextTabOnKeyDown, useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 export interface SavedBookSummary {
   title: string;
@@ -46,6 +47,8 @@ const SAMPLE_CUSTOM_TEXT = `明日は雨が降るらしい。傘を忘れない�
 日本語[にほんご]の直接[ちょくせつ]ローマ字[じ]入力[にゅうりょく]を練習[れんしゅう]します。`;
 
 const MAX_SENTENCE_OPTIONS = [10, 20, 50, 100, 0];
+type CustomTab = 'text' | 'epub';
+const CUSTOM_TABS: CustomTab[] = ['text', 'epub'];
 
 export function CustomTextModal({
   initialText,
@@ -64,8 +67,21 @@ export function CustomTextModal({
   const t = getUiCopy(language);
   const isEn = language === 'en';
 
-  const [tab, setTab] = useState<'text' | 'epub'>(initialTab);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Record<CustomTab, HTMLButtonElement | null>>({ text: null, epub: null });
+  const trapTab = useModalFocusTrap(cardRef, bodyRef);
+
+  const [tab, setTab] = useState<CustomTab>(initialTab);
   const [rawText, setRawText] = useState(initialText);
+
+  const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const next = getNextTabOnKeyDown(e.key, CUSTOM_TABS, tab);
+    if (!next) return;
+    e.preventDefault();
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -218,9 +234,10 @@ export function CustomTextModal({
     <>
       <div className="epub-param-row">
         <span className="popover-label">{isEn ? 'Order' : '順序'}</span>
-        <div className="popover-segments">
+        <div className="popover-segments" role="group" aria-label={isEn ? 'Order' : '順序'}>
           <button
             type="button"
+            aria-pressed={epubOptions.order === 'sequential'}
             className={`popover-seg ${epubOptions.order === 'sequential' ? 'active' : ''}`}
             onClick={() => setEpubOptions((o) => ({ ...o, order: 'sequential' }))}
           >
@@ -228,6 +245,7 @@ export function CustomTextModal({
           </button>
           <button
             type="button"
+            aria-pressed={epubOptions.order === 'shuffled'}
             className={`popover-seg ${epubOptions.order === 'shuffled' ? 'active' : ''}`}
             onClick={() => setEpubOptions((o) => ({ ...o, order: 'shuffled' }))}
           >
@@ -237,11 +255,12 @@ export function CustomTextModal({
       </div>
       <div className="epub-param-row">
         <span className="popover-label">{isEn ? 'Per session' : '1回の文数'}</span>
-        <div className="popover-segments">
+        <div className="popover-segments" role="group" aria-label={isEn ? 'Per session' : '1回の文数'}>
           {MAX_SENTENCE_OPTIONS.map((cnt) => (
             <button
               key={cnt}
               type="button"
+              aria-pressed={epubOptions.maxSentences === cnt}
               className={`popover-seg nav-mono ${epubOptions.maxSentences === cnt ? 'active' : ''}`}
               onClick={() => setEpubOptions((o) => ({ ...o, maxSentences: cnt }))}
             >
@@ -291,7 +310,7 @@ export function CustomTextModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card custom-modal-card">
+      <div className="modal-card custom-modal-card" ref={cardRef} onKeyDown={trapTab}>
         <div className="modal-header">
           <h2 id="custom-modal-title" className="modal-title">
             {t.customTitle}
@@ -304,12 +323,23 @@ export function CustomTextModal({
           </button>
         </div>
 
-        <div className="modal-body">
-          <div className="modal-tabs" role="tablist">
+        <div className="modal-body" ref={bodyRef} tabIndex={-1}>
+          <div
+            className="modal-tabs"
+            role="tablist"
+            aria-label={t.customTitle}
+            onKeyDown={onTabKeyDown}
+          >
             <button
+              ref={(el) => {
+                tabRefs.current.text = el;
+              }}
               type="button"
               role="tab"
+              id="custom-tab-text"
               aria-selected={tab === 'text'}
+              aria-controls="custom-tabpanel"
+              tabIndex={tab === 'text' ? 0 : -1}
               className={`modal-tab-btn ${tab === 'text' ? 'active' : ''}`}
               onClick={() => setTab('text')}
               data-custom-tab="text"
@@ -317,9 +347,15 @@ export function CustomTextModal({
               {isEn ? 'Text' : 'テキスト'}
             </button>
             <button
+              ref={(el) => {
+                tabRefs.current.epub = el;
+              }}
               type="button"
               role="tab"
+              id="custom-tab-epub"
               aria-selected={tab === 'epub'}
+              aria-controls="custom-tabpanel"
+              tabIndex={tab === 'epub' ? 0 : -1}
               className={`modal-tab-btn ${tab === 'epub' ? 'active' : ''}`}
               onClick={() => setTab('epub')}
               data-custom-tab="epub"
@@ -327,6 +363,12 @@ export function CustomTextModal({
               {isEn ? 'EPUB' : 'EPUB読込'}
             </button>
           </div>
+
+          <div
+            id="custom-tabpanel"
+            role="tabpanel"
+            aria-labelledby={`custom-tab-${tab}`}
+          >
 
           {tab === 'text' ? (
             <>
@@ -485,6 +527,8 @@ export function CustomTextModal({
                   type="file"
                   accept=".epub"
                   className="sr-only"
+                  tabIndex={-1}
+                  aria-hidden="true"
                   data-epub-input="true"
                   onChange={(e) => {
                     handleFilePicked(e.target.files?.[0]);
@@ -649,6 +693,7 @@ export function CustomTextModal({
               )}
             </div>
           )}
+          </div>
 
           <div className="custom-mix-row">
             <div className="custom-mix-copy">

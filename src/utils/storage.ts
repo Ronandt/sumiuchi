@@ -92,7 +92,7 @@ export function loadSettings(): UserSettings {
       customOrder: parsed.customOrder === 'shuffled' ? 'shuffled' : 'sequential',
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, language: defaultLang };
   }
 }
 

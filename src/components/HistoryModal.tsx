@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { RunResult, SentenceItem } from '../types';
 import type { PersonalBestsMap } from '../utils/storage';
 import {
@@ -10,7 +10,8 @@ import {
 import { getRevealCounts } from '../utils/revealStats';
 import { isGoogleSyncConfigured, type GoogleUserInfo } from '../utils/googleDriveSync';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
-import { HistoryRunRow, HistoryTableHead } from './HistoryTable';
+import { getNextTabOnKeyDown, useModalFocusTrap } from '../utils/useModalFocusTrap';
+import { getBestIdByMode, HistoryRunRow, HistoryTableHead } from './HistoryTable';
 
 interface HistoryModalProps {
   history: RunResult[];
@@ -32,6 +33,7 @@ interface HistoryModalProps {
 }
 
 const CANONICAL_MODE_ORDER = [
+  '15s',
   '30s',
   '60s',
   '120s',
@@ -46,6 +48,9 @@ const CANONICAL_MODE_ORDER = [
   'エンドレス',
 ];
 
+type HistoryTab = 'stats' | 'history' | 'reveals';
+const HISTORY_TABS: HistoryTab[] = ['stats', 'history', 'reveals'];
+
 function modeSortRank(label: string): number {
   const idx = CANONICAL_MODE_ORDER.indexOf(label);
   return idx === -1 ? CANONICAL_MODE_ORDER.length : idx;
@@ -53,7 +58,7 @@ function modeSortRank(label: string): number {
 
 export function HistoryModal({
   history,
-  bests: _bests,
+  bests,
   profileStats,
   googleUser,
   syncBusy,
@@ -68,19 +73,44 @@ export function HistoryModal({
   closing = false,
 }: HistoryModalProps) {
   const t = getUiCopy(language);
-  const [tab, setTab] = useState<'stats' | 'history' | 'reveals'>('stats');
+  const cardRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Record<HistoryTab, HTMLButtonElement | null>>({
+    stats: null,
+    history: null,
+    reveals: null,
+  });
+  const trapTab = useModalFocusTrap(cardRef, bodyRef);
+
+  const [tab, setTab] = useState<HistoryTab>('stats');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   //clearing is permanent, so it takes a second click
   const [confirmClear, setConfirmClear] = useState(false);
   const [exportStatus, setExportStatus] = useState<'copied' | 'error' | null>(null);
   const exportTimerRef = useRef<number | null>(null);
+  const exportTokenRef = useRef(0);
   const levelInfo = computeLevel(profileStats.totalChars);
   const avgWpm = getAverageWpm(profileStats);
   const avgKpm = getAverageKpm(profileStats);
   const driveSyncEnabled = isGoogleSyncConfigured();
   const revealedWords = useMemo(() => getRevealCounts(history), [history]);
 
+  const selectTab = (next: HistoryTab) => {
+    setTab(next);
+    if (next !== 'history') setConfirmClear(false);
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
+
+  const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const next = getNextTabOnKeyDown(e.key, HISTORY_TABS, tab);
+    if (!next) return;
+    e.preventDefault();
+    selectTab(next);
+    tabRefs.current[next]?.focus();
+  };
+
   useEffect(() => {
+    exportTokenRef.current += 1;
     setExportStatus(null);
     if (exportTimerRef.current !== null) {
       window.clearTimeout(exportTimerRef.current);
@@ -90,6 +120,7 @@ export function HistoryModal({
 
   useEffect(
     () => () => {
+      exportTokenRef.current += 1;
       if (exportTimerRef.current !== null) {
         window.clearTimeout(exportTimerRef.current);
       }
@@ -101,6 +132,7 @@ export function HistoryModal({
     revealedWords.map(({ vocab, furigana }) => `${vocab}\t${furigana}`).join('\n');
 
   const exportReveals = async () => {
+    const token = ++exportTokenRef.current;
     if (exportTimerRef.current !== null) {
       window.clearTimeout(exportTimerRef.current);
       exportTimerRef.current = null;
@@ -108,11 +140,14 @@ export function HistoryModal({
     setExportStatus(null);
     try {
       await navigator.clipboard.writeText(buildRevealsTsv());
+      if (exportTokenRef.current !== token) return;
       setExportStatus('copied');
     } catch {
+      if (exportTokenRef.current !== token) return;
       setExportStatus('error');
     }
     exportTimerRef.current = window.setTimeout(() => {
+      if (exportTokenRef.current !== token) return;
       setExportStatus(null);
       exportTimerRef.current = null;
     }, 2500);
@@ -172,28 +207,30 @@ export function HistoryModal({
         )
       : null;
 
-  //per-mode best KPM (note to self don't mix incomparable modes)
-  const { modeBests, bestIdByMode } = useMemo(() => {
-    const map = new Map<string, { modeLabel: string; kpm: number; bestId: string }>();
+  //per-mode best KPM combining all-time persisted bests with recent history
+  const bestIdByMode = useMemo(() => getBestIdByMode(history), [history]);
+  const modeBests = useMemo(() => {
+    const map = new Map<string, { modeLabel: string; kpm: number }>();
+    for (const [key, best] of Object.entries(bests)) {
+      const sep = key.indexOf(':');
+      if (sep === -1) continue;
+      const modeLabel = key.slice(sep + 1);
+      if (!modeLabel) continue;
+      const existing = map.get(modeLabel);
+      if (!existing || best.kpm > existing.kpm) {
+        map.set(modeLabel, { modeLabel, kpm: best.kpm });
+      }
+    }
     for (const item of history) {
       const existing = map.get(item.modeLabel);
       if (!existing || item.kpm > existing.kpm) {
-        map.set(item.modeLabel, {
-          modeLabel: item.modeLabel,
-          kpm: item.kpm,
-          bestId: item.id,
-        });
+        map.set(item.modeLabel, { modeLabel: item.modeLabel, kpm: item.kpm });
       }
     }
-    const idMap = new Map<string, string>();
-    for (const [m, entry] of map.entries()) {
-      idMap.set(m, entry.bestId);
-    }
-    const sorted = Array.from(map.values()).sort(
+    return Array.from(map.values()).sort(
       (a, b) => modeSortRank(a.modeLabel) - modeSortRank(b.modeLabel)
     );
-    return { modeBests: sorted, bestIdByMode: idMap };
-  }, [history]);
+  }, [bests, history]);
 
   return (
     <div
@@ -205,7 +242,7 @@ export function HistoryModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card history-modal-card">
+      <div className="modal-card history-modal-card" ref={cardRef} onKeyDown={trapTab}>
         <div className="modal-header">
           <h2 id="history-modal-title" className="modal-title">
             {t.historyTitle}
@@ -219,25 +256,39 @@ export function HistoryModal({
         </div>
 
         <div className="info-tabs-row">
-          <div className="modal-tabs" role="tablist">
+          <div
+            className="modal-tabs"
+            role="tablist"
+            aria-label={t.historyTitle}
+            onKeyDown={onTabKeyDown}
+          >
             <button
+              ref={(el) => {
+                tabRefs.current.stats = el;
+              }}
               type="button"
               role="tab"
+              id="history-tab-stats"
               aria-selected={tab === 'stats'}
+              aria-controls="history-tabpanel"
+              tabIndex={tab === 'stats' ? 0 : -1}
               className={`modal-tab-btn ${tab === 'stats' ? 'active' : ''}`}
-              onClick={() => {
-                setTab('stats');
-                setConfirmClear(false);
-              }}
+              onClick={() => selectTab('stats')}
             >
               {language === 'en' ? 'Stats' : '統計'}
             </button>
             <button
+              ref={(el) => {
+                tabRefs.current.history = el;
+              }}
               type="button"
               role="tab"
+              id="history-tab-history"
               aria-selected={tab === 'history'}
+              aria-controls="history-tabpanel"
+              tabIndex={tab === 'history' ? 0 : -1}
               className={`modal-tab-btn ${tab === 'history' ? 'active' : ''}`}
-              onClick={() => setTab('history')}
+              onClick={() => selectTab('history')}
             >
               {language === 'en'
                 ? history.length > 0
@@ -248,14 +299,17 @@ export function HistoryModal({
                   : '記録'}
             </button>
             <button
+              ref={(el) => {
+                tabRefs.current.reveals = el;
+              }}
               type="button"
               role="tab"
+              id="history-tab-reveals"
               aria-selected={tab === 'reveals'}
+              aria-controls="history-tabpanel"
+              tabIndex={tab === 'reveals' ? 0 : -1}
               className={`modal-tab-btn ${tab === 'reveals' ? 'active' : ''}`}
-              onClick={() => {
-                setTab('reveals');
-                setConfirmClear(false);
-              }}
+              onClick={() => selectTab('reveals')}
             >
               {revealedWords.length > 0
                 ? `${t.historyTabReveals} (${revealedWords.length})`
@@ -323,7 +377,14 @@ export function HistoryModal({
           )}
         </div>
 
-        <div className="modal-body">
+        <div
+          className="modal-body"
+          ref={bodyRef}
+          tabIndex={-1}
+          id="history-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`history-tab-${tab}`}
+        >
           {syncError && <div className="profile-sync-error">{syncError}</div>}
 
           {tab === 'stats' ? (

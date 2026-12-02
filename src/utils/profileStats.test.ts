@@ -94,6 +94,35 @@ describe('profileStats', () => {
     expect(getAverageKpm(merged)).toBe(330);
   });
 
+  it('merges convergently when totalRuns are equal using updatedAt and deterministic tie-breaks', () => {
+    const older = {
+      ...EMPTY_PROFILE,
+      totalChars: 1000,
+      totalRuns: 5,
+      bestKpm: 350,
+      bestWpm: 70,
+      kpmSum: 1500,
+      wpmSum: 300,
+      updatedAt: 1000,
+    };
+    const newer = {
+      ...EMPTY_PROFILE,
+      totalChars: 1050,
+      totalRuns: 5,
+      bestKpm: 360,
+      bestWpm: 72,
+      kpmSum: 1600,
+      wpmSum: 320,
+      updatedAt: 2000,
+    };
+    expect(mergeProfileStats(older, newer)).toEqual(mergeProfileStats(newer, older));
+    expect(mergeProfileStats(older, newer).kpmSum).toBe(1600);
+
+    const sameTsA = { ...older, updatedAt: 2000, kpmSum: 1550, wpmSum: 310 };
+    const sameTsB = { ...older, updatedAt: 2000, kpmSum: 1620, wpmSum: 324 };
+    expect(mergeProfileStats(sameTsA, sameTsB)).toEqual(mergeProfileStats(sameTsB, sameTsA));
+  });
+
   it('banks partial chars on restart without altering run count or bests', () => {
     const base = recordRunInProfile(EMPTY_PROFILE, fakeRun({ kpm: 300, wpm: 60, correctKeystrokes: 100 }));
     const next = recordPartialCharsInProfile(base, 85);

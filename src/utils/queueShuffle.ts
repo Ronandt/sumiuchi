@@ -78,14 +78,17 @@ export function balancedShuffle(
       return w;
     });
 
-    let r = Math.random() * totalWeight;
     let chosenIdx = pool.length - 1;
-    for (let i = 0; i < weights.length; i++) {
-      r -= weights[i];
-      if (r <= 0) {
+    if (totalWeight > 0) {
+      let r = Math.random() * totalWeight;
+      for (let i = 0; i < weights.length; i++) {
+        if (weights[i] <= 0) continue;
         chosenIdx = i;
-        break;
+        r -= weights[i];
+        if (r < 0) break;
       }
+    } else {
+      chosenIdx = Math.floor(Math.random() * pool.length);
     }
 
     const [, chosenBucket] = pool[chosenIdx];
