@@ -38,3 +38,4 @@ coverage/
 .agents/
 skills-lock.json
 AGENTS.md
+.claude/

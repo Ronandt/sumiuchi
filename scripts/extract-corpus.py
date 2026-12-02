@@ -656,9 +656,9 @@ def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
         elif (
             surf == "何"
             and m.reading_form() == "ナン"
-            and plain[m_end : m_end + 1] in ("を", "が", "も", "か")
+            and (plain[m_end : m_end + 1] in ("を", "が", "も", "か") or plain[m_end:].startswith(("よりも", "やら")))
         ):
-            #何を / 何が / 何も / 何か read なに; sudachi likes なん
+            #何を / 何が / 何も / 何か / 何よりも / 何やら read なに; sudachi likes なん
             kana_out.append("なに")
         elif surf.startswith("言") and m.reading_form().startswith("ユ"):
             #言う as ゆう is how it sounds, but the standard kana (and what people type) is いう

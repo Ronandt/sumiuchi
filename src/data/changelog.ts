@@ -8,6 +8,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-02',
+    items: {
+      en: ['Fixed more readings in the corpus.', 'Better offline support.'],
+      ja: ['収録文の読みをさらに修正。', 'オフライン対応を改善。'],
+    },
+  },
+  {
     date: '2026-12-01',
     items: {
       en: [
