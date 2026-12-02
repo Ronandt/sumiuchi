@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SentenceItem } from '../types';
-import { parseCustomText } from '../data/customParser';
+import {
+  parseCustomTextAsync,
+  previewCustomText,
+  type CustomParseStage,
+} from '../data/customParser';
 import {
   importEpubFile,
   type EpubImportOptions,
@@ -37,11 +41,11 @@ interface CustomTextModalProps {
   closing?: boolean;
 }
 
-const SAMPLE_CUSTOM_TEXT = `日本語[にほんご]の直接[ちょくせつ]ローマ字[じ]入力[にゅうりょく]を練習[れんしゅう]します。
-吾輩は猫である。名前はまだ無い。 | わがはいはねこである。なまえはまだない。
-あさのかぜがここちよく、まどをあけてしんこきゅうした。`;
+const SAMPLE_CUSTOM_TEXT = `明日は雨が降るらしい。傘を忘れないようにしよう。
+有機化学	ゆうきかがく
+日本語[にほんご]の直接[ちょくせつ]ローマ字[じ]入力[にゅうりょく]を練習[れんしゅう]します。`;
 
-const MAX_SENTENCE_OPTIONS: Array<50 | 100 | 200 | 0> = [50, 100, 200, 0];
+const MAX_SENTENCE_OPTIONS = [10, 20, 50, 100, 0];
 
 export function CustomTextModal({
   initialText,
@@ -64,15 +68,18 @@ export function CustomTextModal({
   const [rawText, setRawText] = useState(initialText);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textFileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [textStage, setTextStage] = useState<CustomParseStage | null>(null);
+  const [textError, setTextError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [epubOptions, setEpubOptions] = useState<EpubImportOptions>({
     order: savedBook?.order ?? 'sequential',
     minLength: 15,
     maxLength: 75,
-    maxSentences: savedBook && MAX_SENTENCE_OPTIONS.includes(savedBook.perSession as 0)
-      ? (savedBook.perSession as EpubImportOptions['maxSentences'])
-      : 100,
+    maxSentences: savedBook && MAX_SENTENCE_OPTIONS.includes(savedBook.perSession)
+      ? savedBook.perSession
+      : 20,
     skipAteji: true,
   });
   const [minLenInput, setMinLenInput] = useState('15');
@@ -87,7 +94,20 @@ export function CustomTextModal({
   const isEnRef = useRef(isEn);
   isEnRef.current = isEn;
 
-  const parsedText = useMemo(() => parseCustomText(rawText), [rawText]);
+  const parsedText = useMemo(() => previewCustomText(rawText), [rawText]);
+  const textNeedsAutoReadings = useMemo(() => parsedText.some((l) => l.needsReading), [parsedText]);
+
+  //bumped on close/unmount/edit so a slow dictionary load can't apply stale text
+  const startTokenRef = useRef(0);
+  useEffect(() => {
+    const tokens = startTokenRef;
+    return () => {
+      tokens.current++;
+    };
+  }, []);
+  useEffect(() => {
+    if (closing) startTokenRef.current++;
+  }, [closing]);
 
   //only re-parse when the file or extraction filters change (order/session size don't affect which sentences exist)
   const { minLength, maxLength, skipAteji } = epubOptions;
@@ -147,10 +167,47 @@ export function CustomTextModal({
     setSelectedFile(file);
   };
 
-  const handleStart = () => {
+  const handleTextFilePicked = async (file: File | null | undefined) => {
+    if (!file) return;
+    setTextError(null);
+    try {
+      const content = await file.text();
+      setRawText(content);
+    } catch {
+      setTextError(isEn ? 'Could not read file.' : 'ファイルを読み込めませんでした。');
+    }
+  };
+
+  const handleStart = async () => {
     if (tab === 'text') {
       if (parsedText.length === 0) return;
-      onApply(rawText, parsedText);
+      setTextError(null);
+      const token = ++startTokenRef.current;
+      try {
+        const ready = await parseCustomTextAsync(rawText, (stage) => {
+          if (token === startTokenRef.current) setTextStage(stage);
+        });
+        setTextStage(null);
+        if (token !== startTokenRef.current) return;
+        if (ready.length === 0) {
+          setTextError(
+            isEn
+              ? 'No typeable Japanese text was found.'
+              : '入力できる日本語の文が見つかりませんでした。'
+          );
+          return;
+        }
+        onApply(rawText, ready);
+      } catch (err) {
+        setTextStage(null);
+        if (token !== startTokenRef.current) return;
+        console.error(err);
+        setTextError(
+          isEn
+            ? 'Could not load the reading dictionary. Check your connection and try again.'
+            : '読み辞書を読み込めませんでした。接続を確認して、もう一度お試しください。'
+        );
+      }
     } else {
       if (!epubResult || epubResult.sentences.length === 0) return;
       onApplyBook(epubResult, epubOptions);
@@ -209,6 +266,17 @@ export function CustomTextModal({
     return null;
   })();
 
+  const textStageLabel =
+    textStage === 'dict'
+      ? isEn
+        ? 'Loading dictionary…'
+        : '辞書を読み込み中…'
+      : textStage === 'parse'
+        ? isEn
+          ? 'Generating readings…'
+          : '読みを生成中…'
+        : null;
+
   const bookTotal = epubResult?.sentences.length ?? 0;
   const perSession = epubOptions.maxSentences > 0 ? Math.min(epubOptions.maxSentences, bookTotal) : bookTotal;
   const activeCount = tab === 'text' ? parsedText.length : perSession;
@@ -262,37 +330,46 @@ export function CustomTextModal({
 
           {tab === 'text' ? (
             <>
-              <div className="syntax-guide">
-                <div className="syntax-item">
-                  <span className="syntax-label">{t.customTipFuriganaTitle}</span>
-                  <code>日本語[にほんご]の練習[れんしゅう]</code>
-                </div>
-                <div className="syntax-item">
-                  <span className="syntax-label">{t.customTipPipeTitle}</span>
-                  <code>{t.customTipPipeCode}</code>
-                </div>
-                <div className="syntax-item">
-                  <span className="syntax-label">{t.customTipKanaTitle}</span>
-                  <code>{t.customTipKanaCode}</code>
-                </div>
-              </div>
+              <p className="custom-text-hint">
+                {isEn
+                  ? 'Paste any Japanese text (readings are generated automatically), TSV (word\treading), or 漢字[かんじ] overrides.'
+                  : '日本語の文章をそのまま貼り付けられます（読みを自動生成）。TSV（語句\t読み）や 漢字[かんじ] 形式にも対応。'}
+              </p>
 
               <textarea
                 className="custom-textarea"
                 value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
+                onChange={(e) => {
+                  setRawText(e.target.value);
+                  if (textError) setTextError(null);
+                  if (textStage) {
+                    startTokenRef.current++;
+                    setTextStage(null);
+                  }
+                }}
                 placeholder={t.customPlaceholder}
                 autoFocus
               />
 
+              {textError && <div className="epub-error">{textError}</div>}
+
               {parsedText.length > 0 && (
                 <div className="editorial-preview">
-                  <div className="panel-subtitle">{t.customParsedCount(parsedText.length)}</div>
+                  <div className="panel-subtitle">
+                    {t.customParsedCount(parsedText.length)}
+                    {textNeedsAutoReadings
+                      ? isEn
+                        ? ' · readings auto-generated on start'
+                        : ' · 開始時に読みを自動生成'
+                      : ''}
+                  </div>
                   <div className="editorial-list">
                     {parsedText.slice(0, 3).map((item) => (
                       <div key={item.id} className="editorial-preview-row">
                         <span className="editorial-preview-text">{item.text}</span>
-                        <span className="editorial-preview-kana">{item.kana}</span>
+                        {!textNeedsAutoReadings && (
+                          <span className="editorial-preview-kana">{item.kana}</span>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -611,13 +688,35 @@ export function CustomTextModal({
 
         <div className="modal-footer">
           {tab === 'text' ? (
-            <button
-              type="button"
-              className="quiet-action"
-              onClick={() => setRawText(SAMPLE_CUSTOM_TEXT)}
-            >
-              {t.customInsertSample}
-            </button>
+            <div className="custom-text-footer-left">
+              <button
+                type="button"
+                className="quiet-action"
+                onClick={() => {
+                  setTextError(null);
+                  setRawText(SAMPLE_CUSTOM_TEXT);
+                }}
+              >
+                {t.customInsertSample}
+              </button>
+              <input
+                ref={textFileInputRef}
+                type="file"
+                accept=".txt,.tsv,text/plain,text/tab-separated-values"
+                hidden
+                onChange={(e) => {
+                  void handleTextFilePicked(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="quiet-action"
+                onClick={() => textFileInputRef.current?.click()}
+              >
+                {isEn ? 'Load .txt / .tsv' : '.txt / .tsv 読込'}
+              </button>
+            </div>
           ) : (
             <span className="panel-subtitle">
               {epubResult ? `${epubResult.chaptersScanned} ch` : ''}
@@ -632,11 +731,11 @@ export function CustomTextModal({
               <button
                 type="button"
                 className="editorial-btn-primary"
-                disabled={activeCount === 0 || Boolean(stageLabel)}
+                disabled={activeCount === 0 || Boolean(stageLabel) || Boolean(textStageLabel)}
                 onClick={handleStart}
                 data-custom-start="true"
               >
-                {t.customStart(activeCount)}
+                {tab === 'text' && textStageLabel ? textStageLabel : t.customStart(activeCount)}
               </button>
             )}
           </div>

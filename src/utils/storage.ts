@@ -1,10 +1,11 @@
-import type { CategoryId, RunResult, SessionMode, UserSettings } from '../types';
+import type { CategoryId, RunResult, SentenceItem, SessionMode, UserSettings } from '../types';
 import { DEFAULT_FURIGANA, normalizeFurigana } from '../engine/furigana';
 
 const SETTINGS_KEY = 'sumiuchi_settings_v1';
 const HISTORY_KEY = 'sumiuchi_history_v1';
 const BESTS_KEY = 'sumiuchi_bests_v1';
 const CUSTOM_TEXT_KEY = 'sumiuchi_custom_text_v1';
+const CUSTOM_PARSED_KEY = 'sumiuchi_custom_parsed_v1';
 const ONBOARDED_KEY = 'sumiuchi_onboarded_v1';
 const SESSION_KEY = 'sumiuchi_session_v1';
 
@@ -40,6 +41,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   inputMode: 'romaji',
   strictIme: false,
   mixCustomIntoAll: false,
+  customOrder: 'sequential',
 };
 
 export function loadSettings(): UserSettings {
@@ -87,6 +89,7 @@ export function loadSettings(): UserSettings {
         typeof parsed.mixCustomIntoAll === 'boolean'
           ? parsed.mixCustomIntoAll
           : DEFAULT_SETTINGS.mixCustomIntoAll,
+      customOrder: parsed.customOrder === 'shuffled' ? 'shuffled' : 'sequential',
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -247,7 +250,7 @@ export function saveRunResult(result: RunResult): {
   try {
     localStorage.setItem(BESTS_KEY, JSON.stringify(bests));
   } catch {
-    // ignore storage errors
+    //ignore
   }
 
   history = persistHistory(history);
@@ -260,7 +263,7 @@ export function clearHistory(): void {
     localStorage.removeItem(HISTORY_KEY);
     localStorage.removeItem(BESTS_KEY);
   } catch {
-    // ignore storage errors
+    //ignore
   }
 }
 
@@ -276,7 +279,28 @@ export function saveCustomText(raw: string): void {
   try {
     localStorage.setItem(CUSTOM_TEXT_KEY, raw);
   } catch {
-    // ignore storage errors
+    //ignore
+  }
+}
+
+export function loadCustomSentences(): SentenceItem[] | null {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PARSED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    return parsed as SentenceItem[];
+  } catch {
+    return null;
+  }
+}
+
+export function saveCustomSentences(sentences: SentenceItem[]): void {
+  try {
+    if (sentences.length === 0) localStorage.removeItem(CUSTOM_PARSED_KEY);
+    else localStorage.setItem(CUSTOM_PARSED_KEY, JSON.stringify(sentences));
+  } catch {
+    //ignore
   }
 }
 
@@ -311,6 +335,7 @@ function parseMode(raw: unknown): SessionMode | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as { type?: unknown; seconds?: unknown; count?: unknown };
   if (m.type === 'endless') return { type: 'endless' };
+  if (m.type === 'all') return { type: 'all' };
   if (m.type === 'time' && (m.seconds === 15 || m.seconds === 30 || m.seconds === 60 || m.seconds === 120)) {
     return { type: 'time', seconds: m.seconds };
   }
@@ -344,7 +369,7 @@ export function saveSessionPrefs(prefs: SessionPrefs): void {
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify(prefs));
   } catch {
-    // ignore storage errors
+    //ignore
   }
 }
 
@@ -361,6 +386,6 @@ export function saveOnboarded(): void {
   try {
     localStorage.setItem(ONBOARDED_KEY, '1');
   } catch {
-    // ignore storage errors
+    //ignore
   }
 }

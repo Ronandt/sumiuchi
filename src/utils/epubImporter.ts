@@ -2,6 +2,14 @@ import { unzipSync, strFromU8 } from 'fflate';
 import type { SentenceItem } from '../types';
 import { normalizeKana } from '../engine/typingEngine';
 import { classifySentence } from '../engine/difficulty';
+import { getTokenizer, katakanaToHiragana, type KuromojiTokenizer } from './kuromoji';
+import {
+  ALLOWED_TEXT_RE,
+  KANJI_GLOBAL_RE,
+  KANJI_RE,
+  VALID_KANA_RE,
+  readTokens,
+} from './japaneseReading';
 
 export interface EpubImportOptions {
   //how sessions draw from the book (applied by bookLibrary, not during extraction)
@@ -9,7 +17,7 @@ export interface EpubImportOptions {
   minLength: number;
   maxLength: number;
   //sentences per session; 0 = all (applied by bookLibrary, not during extraction)
-  maxSentences: 50 | 100 | 200 | 0;
+  maxSentences: number;
   skipAteji: boolean;
 }
 
@@ -25,128 +33,8 @@ export interface EpubImportResult {
 
 export type EpubImportStage = 'dict' | 'unzip' | 'extract';
 
-interface KuromojiToken {
-  surface_form: string;
-  pos: string;
-  pos_detail_1: string;
-  reading?: string;
-}
-
-interface KuromojiTokenizer {
-  tokenize(text: string): KuromojiToken[];
-}
-
-interface KuromojiGlobal {
-  builder(opts: { dicPath: string }): {
-    build(cb: (err: Error | null, tokenizer: KuromojiTokenizer) => void): void;
-  };
-}
-
-declare global {
-  interface Window {
-    kuromoji?: KuromojiGlobal;
-  }
-}
-
-const ALLOWED_TEXT_RE = /^[\u3041-\u3093\u3094\u30A1-\u30F6\u30FC\u4E00-\u9FFF々、。！？「」・]+$/;
-const VALID_KANA_RE = /^[\u3041-\u308D\u308F\u3092-\u3094ー、。！？「」・]+$/;
-const KANA_ONLY_RE = /^[\u3041-\u3094ー、。！？「」・]+$/;
-const KATAKANA_ONLY_RE = /^[\u30A1-\u30F6ー]+$/;
-const KANJI_RE = /[\u4E00-\u9FFF々]/;
-const KANJI_GLOBAL_RE = /[\u4E00-\u9FFF々]+/g;
 const KATA_IN_RUBY_RE = /[\u30A1-\u30F6\u30FC]/;
 const PUNCT_STRIP_RE = /[^、。！？「」・]/g;
-
-let tokenizerPromise: Promise<KuromojiTokenizer> | null = null;
-
-function getBaseUrl(): string {
-  const base = import.meta.env.BASE_URL || '/';
-  return base.endsWith('/') ? base : `${base}/`;
-}
-
-function loadKuromojiScript(): Promise<KuromojiGlobal> {
-  if (window.kuromoji) return Promise.resolve(window.kuromoji);
-
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[data-kuromoji="true"]');
-    if (existing) {
-      existing.addEventListener(
-        'load',
-        () => {
-          if (window.kuromoji) resolve(window.kuromoji);
-          else {
-            existing.remove();
-            reject(new Error('kuromoji failed to initialize'));
-          }
-        },
-        { once: true }
-      );
-      existing.addEventListener(
-        'error',
-        () => {
-          existing.remove();
-          reject(new Error('Failed to load kuromoji.js'));
-        },
-        { once: true }
-      );
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.src = `${getBaseUrl()}kuromoji.js`;
-    script.async = true;
-    script.dataset.kuromoji = 'true';
-    script.onload = () => {
-      if (window.kuromoji) resolve(window.kuromoji);
-      else {
-        script.remove();
-        reject(new Error('kuromoji global missing after script load'));
-      }
-    };
-    script.onerror = () => {
-      script.remove();
-      reject(new Error('Failed to load /kuromoji.js'));
-    };
-    document.head.appendChild(script);
-  });
-}
-
-async function getTokenizer(): Promise<KuromojiTokenizer> {
-  if (tokenizerPromise) return tokenizerPromise;
-
-  tokenizerPromise = loadKuromojiScript()
-    .then(
-      (kuromoji) =>
-        new Promise<KuromojiTokenizer>((resolve, reject) => {
-          kuromoji.builder({ dicPath: `${getBaseUrl()}kuromoji-dict/` }).build((err, tokenizer) => {
-            if (err || !tokenizer) {
-              reject(err ?? new Error('Failed to build Japanese dictionary'));
-            } else {
-              resolve(tokenizer);
-            }
-          });
-        })
-    )
-    .catch((err) => {
-      tokenizerPromise = null;
-      throw err;
-    });
-
-  return tokenizerPromise;
-}
-
-function katakanaToHiragana(str: string): string {
-  let out = '';
-  for (const ch of str) {
-    const code = ch.charCodeAt(0);
-    if (code >= 0x30a1 && code <= 0x30f6) {
-      out += String.fromCharCode(code - 0x60);
-    } else {
-      out += ch;
-    }
-  }
-  return out;
-}
 
 function resolveZipPath(baseDir: string, href: string): string {
   const cleanHref = href.split('#')[0].split('?')[0];
@@ -303,22 +191,10 @@ function normalizeLargeKanaRuby(
   tokenizer: KuromojiTokenizer
 ): string {
   if (!/[やゆよつあいうえお]/.test(rtHira)) return rtHira;
-  let kuromojiHira = '';
-  for (const tok of tokenizer.tokenize(base)) {
-    const surf = tok.surface_form;
-    if (KANA_ONLY_RE.test(surf)) {
-      kuromojiHira += surf;
-    } else if (KATAKANA_ONLY_RE.test(surf)) {
-      kuromojiHira += katakanaToHiragana(surf);
-    } else {
-      if (!tok.reading || tok.reading === '*') return rtHira;
-      kuromojiHira += katakanaToHiragana(tok.reading);
-    }
-  }
+  const kuromojiHira = readTokens(base, tokenizer)?.kana;
   if (
     kuromojiHira &&
     kuromojiHira !== rtHira &&
-    VALID_KANA_RE.test(kuromojiHira) &&
     widenSmallKana(kuromojiHira) === rtHira
   ) {
     return kuromojiHira;
@@ -391,30 +267,10 @@ function buildSentenceItem(
         nameWordsSet.add(sp.base);
       }
     } else {
-      const tokens = tokenizer.tokenize(sp.base);
-      for (const tok of tokens) {
-        const surf = tok.surface_form;
-        if (KANA_ONLY_RE.test(surf)) {
-          kanaParts.push(surf);
-        } else if (KATAKANA_ONLY_RE.test(surf)) {
-          kanaParts.push(katakanaToHiragana(surf));
-        } else {
-          if (!tok.reading || tok.reading === '*') {
-            return null;
-          }
-          const hira = katakanaToHiragana(tok.reading);
-          if (!VALID_KANA_RE.test(hira)) {
-            return null;
-          }
-          kanaParts.push(hira);
-          if (tok.pos === '名詞' && tok.pos_detail_1 === '固有名詞') {
-            const kanjiRuns = surf.match(KANJI_GLOBAL_RE);
-            if (kanjiRuns) {
-              for (const run of kanjiRuns) nameWordsSet.add(run);
-            }
-          }
-        }
-      }
+      const read = readTokens(sp.base, tokenizer);
+      if (!read) return null;
+      kanaParts.push(read.kana);
+      for (const name of read.nameWords) nameWordsSet.add(name);
     }
   }
 
