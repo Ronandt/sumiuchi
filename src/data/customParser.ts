@@ -70,7 +70,7 @@ export function parseCustomText(raw: string): SentenceItem[] {
     let text = '';
     let kana = '';
 
-    const hasInlineFurigana = /[^[\]]+\[[^[\]]+\]/.test(line);
+    const hasInlineFurigana = line.includes('[') && /[^[\]]\[[^[\]]+\]/.test(line);
 
     if (hasInlineFurigana) {
       const parsed = parseInlineFurigana(line);

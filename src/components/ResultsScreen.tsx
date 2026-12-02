@@ -348,6 +348,7 @@ export function ResultsScreen({
 
   const [shareOpen, setShareOpen] = useState(false);
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const bestIdByMode = useMemo(() => getBestIdByMode(history), [history]);
   const share = useExitTransition(shareOpen);
 
@@ -538,9 +539,40 @@ export function ResultsScreen({
         <div className="results-history-block">
           <div className="panel-header">
             <h2 className="panel-title">{t.resultsRecentTitle}</h2>
-            <button type="button" className="quiet-danger-link" onClick={onClearHistory}>
-              {t.resultsClearHistory}
-            </button>
+            {confirmClear ? (
+              <div className="history-clear-confirm">
+                <span className="history-clear-question">
+                  {language === 'en'
+                    ? `Delete all ${history.length} runs? Your level and totals stay.`
+                    : `${history.length}件の記録を削除しますか？レベルと累計は残ります。`}
+                </span>
+                <button
+                  type="button"
+                  className="quiet-danger-link is-armed"
+                  onClick={() => {
+                    onClearHistory();
+                    setConfirmClear(false);
+                  }}
+                >
+                  {language === 'en' ? 'Delete' : '削除'}
+                </button>
+                <button
+                  type="button"
+                  className="quiet-danger-link"
+                  onClick={() => setConfirmClear(false)}
+                >
+                  {language === 'en' ? 'Cancel' : 'キャンセル'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="quiet-danger-link"
+                onClick={() => setConfirmClear(true)}
+              >
+                {t.resultsClearHistory}
+              </button>
+            )}
           </div>
           <div className="history-table-wrap">
             <table

@@ -70,11 +70,25 @@ function loadKuromojiScript(): Promise<KuromojiGlobal> {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>('script[data-kuromoji="true"]');
     if (existing) {
-      existing.addEventListener('load', () => {
-        if (window.kuromoji) resolve(window.kuromoji);
-        else reject(new Error('kuromoji failed to initialize'));
-      });
-      existing.addEventListener('error', () => reject(new Error('Failed to load kuromoji.js')));
+      existing.addEventListener(
+        'load',
+        () => {
+          if (window.kuromoji) resolve(window.kuromoji);
+          else {
+            existing.remove();
+            reject(new Error('kuromoji failed to initialize'));
+          }
+        },
+        { once: true }
+      );
+      existing.addEventListener(
+        'error',
+        () => {
+          existing.remove();
+          reject(new Error('Failed to load kuromoji.js'));
+        },
+        { once: true }
+      );
       return;
     }
 
@@ -84,9 +98,15 @@ function loadKuromojiScript(): Promise<KuromojiGlobal> {
     script.dataset.kuromoji = 'true';
     script.onload = () => {
       if (window.kuromoji) resolve(window.kuromoji);
-      else reject(new Error('kuromoji global missing after script load'));
+      else {
+        script.remove();
+        reject(new Error('kuromoji global missing after script load'));
+      }
     };
-    script.onerror = () => reject(new Error('Failed to load /kuromoji.js'));
+    script.onerror = () => {
+      script.remove();
+      reject(new Error('Failed to load /kuromoji.js'));
+    };
     document.head.appendChild(script);
   });
 }
@@ -94,19 +114,23 @@ function loadKuromojiScript(): Promise<KuromojiGlobal> {
 async function getTokenizer(): Promise<KuromojiTokenizer> {
   if (tokenizerPromise) return tokenizerPromise;
 
-  tokenizerPromise = loadKuromojiScript().then(
-    (kuromoji) =>
-      new Promise<KuromojiTokenizer>((resolve, reject) => {
-        kuromoji.builder({ dicPath: `${getBaseUrl()}kuromoji-dict/` }).build((err, tokenizer) => {
-          if (err || !tokenizer) {
-            tokenizerPromise = null;
-            reject(err ?? new Error('Failed to build Japanese dictionary'));
-          } else {
-            resolve(tokenizer);
-          }
-        });
-      })
-  );
+  tokenizerPromise = loadKuromojiScript()
+    .then(
+      (kuromoji) =>
+        new Promise<KuromojiTokenizer>((resolve, reject) => {
+          kuromoji.builder({ dicPath: `${getBaseUrl()}kuromoji-dict/` }).build((err, tokenizer) => {
+            if (err || !tokenizer) {
+              reject(err ?? new Error('Failed to build Japanese dictionary'));
+            } else {
+              resolve(tokenizer);
+            }
+          });
+        })
+    )
+    .catch((err) => {
+      tokenizerPromise = null;
+      throw err;
+    });
 
   return tokenizerPromise;
 }
@@ -418,19 +442,50 @@ function buildSentenceItem(
   return item;
 }
 
+const MAX_EPUB_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_EPUB_TEXT_BYTES = 40 * 1024 * 1024;
+
+function isRelevantEpubEntry(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower === 'meta-inf/container.xml' ||
+    lower.endsWith('.opf') ||
+    lower.endsWith('.xhtml') ||
+    lower.endsWith('.html') ||
+    lower.endsWith('.htm')
+  );
+}
+
 export async function importEpubFile(
   file: File,
   options: EpubExtractOptions,
   onProgress?: (stage: EpubImportStage) => void
 ): Promise<EpubImportResult> {
+  if (file.size > MAX_EPUB_FILE_BYTES) {
+    throw new Error('EPUB file is too large (max 50 MB).');
+  }
+
   onProgress?.('dict');
   const tokenizer = await getTokenizer();
 
   onProgress?.('unzip');
   const buf = new Uint8Array(await file.arrayBuffer());
-  const files = unzipSync(buf);
+  let totalTextBytes = 0;
+  const files = unzipSync(buf, {
+    filter(entry) {
+      if (!isRelevantEpubEntry(entry.name)) return false;
+      totalTextBytes += entry.originalSize;
+      if (totalTextBytes > MAX_EPUB_TEXT_BYTES) {
+        throw new Error('EPUB text content exceeds safety limit.');
+      }
+      return true;
+    },
+  });
 
-  const containerEntry = files['META-INF/container.xml'];
+  const hasEntry = (key: string): boolean => Object.hasOwn(files, key);
+  const containerEntry = hasEntry('META-INF/container.xml')
+    ? files['META-INF/container.xml']
+    : undefined;
   let opfPath = '';
   if (containerEntry) {
     const containerDoc = parseXmlDoc(strFromU8(containerEntry));
@@ -445,7 +500,7 @@ export async function importEpubFile(
   let title = file.name.replace(/\.epub$/i, '');
   const chapterPaths: string[] = [];
 
-  if (opfPath && files[opfPath]) {
+  if (opfPath && hasEntry(opfPath)) {
     const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
     const opfDoc = parseXmlDoc(strFromU8(files[opfPath]));
 
@@ -468,7 +523,7 @@ export async function importEpubFile(
       const idref = ref.getAttribute('idref');
       if (!idref) continue;
       const resolved = manifestMap.get(idref);
-      if (resolved && files[resolved]) {
+      if (resolved && hasEntry(resolved)) {
         chapterPaths.push(resolved);
       }
     }
@@ -488,7 +543,7 @@ export async function importEpubFile(
   const extracted: SentenceItem[] = [];
   let chaptersScanned = 0;
   for (const chPath of chapterPaths) {
-    const entry = files[chPath];
+    const entry = hasEntry(chPath) ? files[chPath] : undefined;
     if (!entry) continue;
     chaptersScanned += 1;
     for (const para of extractParagraphsFromXhtml(strFromU8(entry))) {

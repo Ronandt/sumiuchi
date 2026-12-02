@@ -1,6 +1,7 @@
 import type { EngineState, SentenceItem } from '../types';
 import {
   JAPANESE_PUNCTUATION_REGEX,
+  JAPANESE_PUNCTUATION_TEST_REGEX,
   getDigramKanaRomaji,
   getSingleKanaRomaji,
 } from './romajiTable';
@@ -597,8 +598,7 @@ function tryAlternateReading(
   state: EngineState,
   normalizedKey: string,
 ): { normalizedKana: string; result: AdvanceResult } | null {
-  JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
-  const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(state.normalizedKana);
+  const includePunctuation = JAPANESE_PUNCTUATION_TEST_REGEX.test(state.normalizedKana);
   const candidates = getAlternateKanaCandidates(
     state.sentence,
     state.normalizedKana,
@@ -625,8 +625,7 @@ function tryAlternateReading(
 function tryWordEndSingleN(state: EngineState, key: string): AdvanceResult | null {
   const { normalizedKana, kanaIndex } = state;
   if (state.pendingRomaji !== 'n' || normalizedKana[kanaIndex] !== 'ん') return null;
-  JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
-  const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(normalizedKana);
+  const includePunctuation = JAPANESE_PUNCTUATION_TEST_REGEX.test(normalizedKana);
   if (!wordGapPositions(state.sentence.kana, normalizedKana, includePunctuation).includes(kanaIndex + 1)) return null;
   const next = tryAdvance(normalizedKana, kanaIndex + 1, '', key);
   if (!next.accepted) return null;
@@ -835,7 +834,7 @@ export function processKanaKeystroke(
   );
 
   if (!result.accepted) {
-    const includePunctuation = JAPANESE_PUNCTUATION_REGEX.test(state.normalizedKana);
+    const includePunctuation = JAPANESE_PUNCTUATION_TEST_REGEX.test(state.normalizedKana);
     const candidates = getAlternateKanaCandidates(
       state.sentence,
       state.normalizedKana,
@@ -995,12 +994,9 @@ export function processImeInput(
       continue;
     }
 
-    if (!includePunctuation) {
-      JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
-      if (JAPANESE_PUNCTUATION_REGEX.test(ch)) {
-        offset++;
-        continue;
-      }
+    if (!includePunctuation && JAPANESE_PUNCTUATION_TEST_REGEX.test(ch)) {
+      offset++;
+      continue;
     }
 
     //kanji / surface match
@@ -1076,10 +1072,7 @@ export function processImeInput(
       while (offset + rawLen < committedText.length) {
         const c = committedText[offset + rawLen];
         if (c === ' ' || c === '\u3000' || c === '・' || /\s/.test(c)) break;
-        if (!includePunctuation) {
-          JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
-          if (JAPANESE_PUNCTUATION_REGEX.test(c)) break;
-        }
+        if (!includePunctuation && JAPANESE_PUNCTUATION_TEST_REGEX.test(c)) break;
         const normC = normalizeKana(c, includePunctuation);
         if (normC.length === 0) break;
         if (!normalizedKana.startsWith(normC, kanaIndex + matchedKanaLen)) break;

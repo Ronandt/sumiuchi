@@ -59,8 +59,32 @@ export function ShareCardModal({
   }, [result, language, categoryLabel, modeLabel, isNewBest, excerpt]);
 
   useEffect(() => {
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cardRef.current?.focus({ preventScroll: true });
-  }, []);
+
+    const onWindowKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      //block global App shortcuts (Tab/Enter/R) while share modal is open
+      if (e.key === 'Tab' || e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
+        const target = e.target as Node | null;
+        if (e.key !== 'Tab' && !(target && cardRef.current?.contains(target) && (target as HTMLElement).tagName === 'BUTTON')) {
+          e.preventDefault();
+        }
+        e.stopPropagation();
+      }
+    };
+
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onWindowKeyDown, true);
+      prevFocused?.focus?.({ preventScroll: true });
+    };
+  }, [onClose]);
 
   useEffect(() => {
     if (!done) return;

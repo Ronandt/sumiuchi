@@ -75,6 +75,8 @@ export function CustomTextModal({
       : 100,
     skipAteji: true,
   });
+  const [minLenInput, setMinLenInput] = useState('15');
+  const [maxLenInput, setMaxLenInput] = useState('75');
   const [confirmDelete, setConfirmDelete] = useState(false);
   //show saved book until a new file is dropped
   const continuing = Boolean(savedBook) && !selectedFile;
@@ -82,6 +84,8 @@ export function CustomTextModal({
   const [epubStage, setEpubStage] = useState<EpubImportStage | null>(null);
   const [epubResult, setEpubResult] = useState<EpubImportResult | null>(null);
   const [epubError, setEpubError] = useState<string | null>(null);
+  const isEnRef = useRef(isEn);
+  isEnRef.current = isEn;
 
   const parsedText = useMemo(() => parseCustomText(rawText), [rawText]);
 
@@ -92,40 +96,45 @@ export function CustomTextModal({
     let cancelled = false;
     setEpubError(null);
     setEpubResult(null);
-    setEpubStage('dict');
 
-    importEpubFile(selectedFile, { minLength, maxLength, skipAteji }, (stage) => {
-      if (!cancelled) setEpubStage(stage);
-    })
-      .then((res) => {
-        if (cancelled) return;
-        setEpubStage(null);
-        if (res.sentences.length === 0) {
-          setEpubError(
-            isEn
-              ? 'No typeable Japanese sentences matched these length filters.'
-              : '指定した条件に合う日本語の文が見つかりませんでした。文字数設定を調整してみてください。'
-          );
-        } else {
-          setEpubResult(res);
-        }
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setEpubStage('dict');
+
+      importEpubFile(selectedFile, { minLength, maxLength, skipAteji }, (stage) => {
+        if (!cancelled) setEpubStage(stage);
       })
-      .catch((err) => {
-        if (cancelled) return;
-        setEpubStage(null);
-        setEpubError(
-          err instanceof Error
-            ? err.message
-            : isEn
-              ? 'Failed to read EPUB file.'
-              : 'EPUBファイルの読み込みに失敗しました。'
-        );
-      });
+        .then((res) => {
+          if (cancelled) return;
+          setEpubStage(null);
+          if (res.sentences.length === 0) {
+            setEpubError(
+              isEnRef.current
+                ? 'No typeable Japanese sentences matched these length filters.'
+                : '指定した条件に合う日本語の文が見つかりませんでした。文字数設定を調整してみてください。'
+            );
+          } else {
+            setEpubResult(res);
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setEpubStage(null);
+          setEpubError(
+            err instanceof Error
+              ? err.message
+              : isEnRef.current
+                ? 'Failed to read EPUB file.'
+                : 'EPUBファイルの読み込みに失敗しました。'
+          );
+        });
+    }, 250);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [selectedFile, minLength, maxLength, skipAteji, isEn]);
+  }, [selectedFile, minLength, maxLength, skipAteji]);
 
   const handleFilePicked = (file: File | null | undefined) => {
     if (!file) return;
@@ -442,13 +451,32 @@ export function CustomTextModal({
                       min={8}
                       max={120}
                       className="epub-num-input"
-                      value={epubOptions.minLength}
-                      onChange={(e) =>
-                        setEpubOptions((o) => ({
-                          ...o,
-                          minLength: Math.max(8, Number(e.target.value) || 15),
-                        }))
-                      }
+                      value={minLenInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setMinLenInput(raw);
+                        const n = Number(raw);
+                        if (raw !== '' && Number.isFinite(n) && n >= 8 && n <= 120) {
+                          const clampedMin = Math.floor(n);
+                          setEpubOptions((o) => {
+                            const nextMax = Math.max(o.maxLength, Math.min(150, clampedMin + 5));
+                            if (nextMax !== o.maxLength) setMaxLenInput(String(nextMax));
+                            return { ...o, minLength: clampedMin, maxLength: nextMax };
+                          });
+                        }
+                      }}
+                      onBlur={() => {
+                        const n = Number(minLenInput);
+                        const clampedMin = Number.isFinite(n) && minLenInput !== ''
+                          ? Math.min(120, Math.max(8, Math.floor(n)))
+                          : 15;
+                        setMinLenInput(String(clampedMin));
+                        setEpubOptions((o) => {
+                          const nextMax = Math.max(o.maxLength, Math.min(150, clampedMin + 5));
+                          if (nextMax !== o.maxLength) setMaxLenInput(String(nextMax));
+                          return { ...o, minLength: clampedMin, maxLength: nextMax };
+                        });
+                      }}
                       aria-label="Min length"
                     />
                     <span className="meta-sep">–</span>
@@ -457,13 +485,24 @@ export function CustomTextModal({
                       min={15}
                       max={150}
                       className="epub-num-input"
-                      value={epubOptions.maxLength}
-                      onChange={(e) =>
-                        setEpubOptions((o) => ({
-                          ...o,
-                          maxLength: Math.max(o.minLength + 5, Number(e.target.value) || 75),
-                        }))
-                      }
+                      value={maxLenInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setMaxLenInput(raw);
+                        const n = Number(raw);
+                        if (raw !== '' && Number.isFinite(n) && n >= epubOptions.minLength + 5 && n <= 150) {
+                          setEpubOptions((o) => ({ ...o, maxLength: Math.floor(n) }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const n = Number(maxLenInput);
+                        const floor = Math.min(150, epubOptions.minLength + 5);
+                        const clampedMax = Number.isFinite(n) && maxLenInput !== ''
+                          ? Math.min(150, Math.max(floor, Math.floor(n)))
+                          : Math.max(floor, 75);
+                        setMaxLenInput(String(clampedMax));
+                        setEpubOptions((o) => ({ ...o, maxLength: clampedMax }));
+                      }}
                       aria-label="Max length"
                     />
                   </div>

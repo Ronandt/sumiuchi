@@ -1,5 +1,5 @@
 import type { TextSegment } from '../types';
-import { JAPANESE_PUNCTUATION_REGEX, getDigramKanaRomaji } from './romajiTable';
+import { JAPANESE_PUNCTUATION_TEST_REGEX, getDigramKanaRomaji } from './romajiTable';
 import { normalizeKana } from './typingEngine';
 
 export type { TextSegment };
@@ -457,11 +457,8 @@ export function alignTextToKana(
     if (ch === ' ') {
       continue;
     }
-    if (!includePunctuation) {
-      JAPANESE_PUNCTUATION_REGEX.lastIndex = 0;
-      if (JAPANESE_PUNCTUATION_REGEX.test(ch)) {
-        continue;
-      }
+    if (!includePunctuation && JAPANESE_PUNCTUATION_TEST_REGEX.test(ch)) {
+      continue;
     }
     targetPos++;
   }

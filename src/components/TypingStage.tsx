@@ -883,11 +883,13 @@ export function TypingStage({
                       if (imeComposingRef.current || e.nativeEvent.isComposing) return;
                       if (e.key === 'Tab' || e.key === 'Escape') {
                         e.preventDefault();
+                        e.stopPropagation();
                         onRestart();
                         return;
                       }
-                      if (e.altKey && e.key === ' ') {
+                      if (e.altKey && (e.code === 'Space' || e.key === ' ')) {
                         e.preventDefault();
+                        e.stopPropagation();
                         if (!settings.showKana || !settings.showRomaji) {
                           onTriggerPeek();
                         }

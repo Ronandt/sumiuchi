@@ -62,7 +62,10 @@ export function loadManifest(): Promise<PackManifest | null> {
       }
       return null;
     })
-    .catch(() => null);
+    .catch(() => null)
+    .finally(() => {
+      manifestPromise = null;
+    });
 
   return manifestPromise;
 }

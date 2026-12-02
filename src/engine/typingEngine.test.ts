@@ -891,6 +891,24 @@ describe('direct JIS Kana input (processKanaKeystroke)', () => {
     expect(direct.accepted).toBe(true);
     expect(direct.completedSentence).toBe(true);
   });
+
+  it('handles alternate readings consistently in JIS Kana mode when punctuation is present', () => {
+    // Regression: shared /g regex lastIndex flipped includePunctuation on consecutive calls
+    let state = createEngineState(makeSentence('、よい。', '、良い。'), true);
+    state = processKanaKeystroke(state, 'Comma', true, '<').state;
+    // Trigger a mistype first so any stateful /g regex would advance lastIndex
+    state = processKanaKeystroke(state, 'KeyQ', false, 'q').state;
+    expect(state.mistypes).toBe(1);
+
+    // Now type alternate reading い (KeyE) + い (KeyE) + 。(Period+Shift)
+    const step1 = processKanaKeystroke(state, 'KeyE', false, 'e');
+    expect(step1.accepted).toBe(true);
+    const step2 = processKanaKeystroke(step1.state, 'KeyE', false, 'e');
+    expect(step2.accepted).toBe(true);
+    const done = processKanaKeystroke(step2.state, 'Period', true, '>');
+    expect(done.accepted).toBe(true);
+    expect(done.completedSentence).toBe(true);
+  });
 });
 
 describe('word-final ん in words mode', () => {

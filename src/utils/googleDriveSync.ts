@@ -239,12 +239,20 @@ async function readRemoteProfile(token: string, fileId: string): Promise<Profile
     headers: { Authorization: `Bearer ${token}` },
   });
   throwIfUnauthorized(resp);
-  if (!resp.ok) return null;
-  try {
-    return normalizeProfileStats(await resp.json());
-  } catch {
+  if (resp.status === 404) {
+    cachedFileId = null;
     return null;
   }
+  if (!resp.ok) {
+    throw new Error(`Drive read failed (${resp.status})`);
+  }
+  let raw: unknown;
+  try {
+    raw = await resp.json();
+  } catch {
+    throw new Error('Drive profile JSON is corrupted');
+  }
+  return normalizeProfileStats(raw);
 }
 
 async function writeRemoteProfile(
@@ -279,10 +287,37 @@ async function writeRemoteProfile(
     body,
   });
   throwIfUnauthorized(resp);
+  if (resp.status === 404 && existingFileId) {
+    cachedFileId = null;
+    return writeRemoteProfile(token, stats, null);
+  }
   if (!resp.ok) throw new Error(`Drive upload failed (${resp.status})`);
   const data = (await resp.json()) as { id?: string };
   cachedFileId = data.id ?? existingFileId;
   return cachedFileId ?? '';
+}
+
+let syncQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueSync<T>(task: () => Promise<T>): Promise<T> {
+  const next = syncQueue.then(task, task);
+  syncQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+async function syncWithToken(token: string, localStats: ProfileStats): Promise<ProfileStats> {
+  let fileId = await findProfileFileId(token);
+  const remote = fileId ? await readRemoteProfile(token, fileId) : null;
+  //if readRemoteProfile saw 404, cachedFileId was cleared so create a new file
+  if (fileId && !cachedFileId) {
+    fileId = null;
+  }
+  const merged = remote ? mergeProfileStats(localStats, remote) : localStats;
+  await writeRemoteProfile(token, merged, fileId);
+  return merged;
 }
 
 //first link shows google's account picker
@@ -295,22 +330,19 @@ export async function signInAndSyncProfile(localStats: ProfileStats): Promise<{
   const token = linked?.sub
     ? await requestAccessToken('', linked.sub)
     : await requestAccessToken('select_account');
-  const [user, fileId] = await Promise.all([fetchUserInfo(token), findProfileFileId(token)]);
-  saveLinkedGoogleUser(user);
-  const remote = fileId ? await readRemoteProfile(token, fileId) : null;
-  const merged = remote ? mergeProfileStats(localStats, remote) : localStats;
-  await writeRemoteProfile(token, merged, fileId);
-  return { user, merged };
+  return enqueueSync(async () => {
+    const user = await fetchUserInfo(token);
+    saveLinkedGoogleUser(user);
+    const merged = await syncWithToken(token, localStats);
+    return { user, merged };
+  });
 }
 
 export async function pushProfileIfSignedIn(localStats: ProfileStats): Promise<ProfileStats | null> {
-  if (!hasActiveGoogleToken() || !cachedToken) return null;
-  const token = cachedToken;
-  const fileId = await findProfileFileId(token);
-  const remote = fileId ? await readRemoteProfile(token, fileId) : null;
-  const merged = remote ? mergeProfileStats(localStats, remote) : localStats;
-  await writeRemoteProfile(token, merged, fileId);
-  return merged;
+  return enqueueSync(async () => {
+    if (!hasActiveGoogleToken() || !cachedToken) return null;
+    return syncWithToken(cachedToken, localStats);
+  });
 }
 
 export function signOutGoogle(): void {
