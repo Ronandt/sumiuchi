@@ -112,7 +112,28 @@ const LEGACY_CATEGORY_IDS: Record<string, string> = {
 };
 
 export function migrateCategoryId(category: string): string {
-  return LEGACY_CATEGORY_IDS[category] ?? category;
+  return Object.hasOwn(LEGACY_CATEGORY_IDS, category) ? LEGACY_CATEGORY_IDS[category] : category;
+}
+
+function isValidRunResult(raw: unknown): raw is RunResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const r = raw as Partial<RunResult>;
+  return typeof r.id === 'string' && typeof r.category === 'string';
+}
+
+function isValidPersonalBest(raw: unknown): raw is PersonalBest {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const b = raw as Partial<PersonalBest>;
+  return (
+    typeof b.kpm === 'number' &&
+    Number.isFinite(b.kpm) &&
+    typeof b.wpm === 'number' &&
+    Number.isFinite(b.wpm) &&
+    typeof b.accuracy === 'number' &&
+    Number.isFinite(b.accuracy) &&
+    typeof b.timestamp === 'number' &&
+    Number.isFinite(b.timestamp)
+  );
 }
 
 export function loadHistory(): RunResult[] {
@@ -121,10 +142,20 @@ export function loadHistory(): RunResult[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return (parsed as RunResult[]).map((r) => ({
-      ...r,
-      category: migrateCategoryId(r.category) as RunResult['category'],
-    }));
+    const valid: RunResult[] = [];
+    for (const item of parsed) {
+      if (!isValidRunResult(item)) continue;
+      valid.push({
+        ...item,
+        category: migrateCategoryId(item.category) as RunResult['category'],
+        kpmHistory: Array.isArray(item.kpmHistory) ? item.kpmHistory : [],
+        mistypedKana:
+          item.mistypedKana && typeof item.mistypedKana === 'object' && !Array.isArray(item.mistypedKana)
+            ? item.mistypedKana
+            : {},
+      });
+    }
+    return valid;
   } catch {
     return [];
   }
@@ -135,13 +166,16 @@ export function loadPersonalBests(): PersonalBestsMap {
     const raw = localStorage.getItem(BESTS_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     //re-key bests saved under old category ids, keeping the better score on collision
     const bests: PersonalBestsMap = {};
-    for (const [key, best] of Object.entries(parsed as PersonalBestsMap)) {
+    for (const [key, best] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!isValidPersonalBest(best)) continue;
       const sep = key.indexOf(':');
       const newKey = sep === -1 ? key : `${migrateCategoryId(key.slice(0, sep))}${key.slice(sep)}`;
-      if (!bests[newKey] || best.kpm > bests[newKey].kpm) bests[newKey] = best;
+      if (!Object.hasOwn(bests, newKey) || best.kpm > bests[newKey].kpm) {
+        bests[newKey] = best;
+      }
     }
     return bests;
   } catch {

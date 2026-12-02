@@ -49,6 +49,32 @@ describe('category id migration (news/hard/abyss → popular/advanced/esoteric)'
     expect(Object.keys(bests).sort()).toEqual(['advanced:60s', 'overall', 'popular:30s']);
     expect(bests['advanced:60s'].kpm).toBe(400);
   });
+
+  it('skips corrupted history and bests entries without wiping valid rows, and ignores prototype keys', () => {
+    expect(migrateCategoryId('toString')).toBe('toString');
+    expect(migrateCategoryId('constructor')).toBe('constructor');
+
+    store.set(
+      'sumiuchi_history_v1',
+      JSON.stringify([null, 42, { bad: true }, { id: 'ok', category: 'abyss' }])
+    );
+    const loadedHistory = loadHistory();
+    expect(loadedHistory).toHaveLength(1);
+    expect(loadedHistory[0].id).toBe('ok');
+    expect(loadedHistory[0].category).toBe('esoteric');
+
+    store.set(
+      'sumiuchi_bests_v1',
+      JSON.stringify({
+        'bad:30s': null,
+        'everyday:30s': best(320),
+        'nan:30s': { kpm: 'oops' },
+      })
+    );
+    const loadedBests = loadPersonalBests();
+    expect(Object.keys(loadedBests)).toEqual(['everyday:30s']);
+    expect(loadedBests['everyday:30s'].kpm).toBe(320);
+  });
 });
 
 describe('default settings', () => {

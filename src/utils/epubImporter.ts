@@ -298,19 +298,50 @@ function buildSentenceItem(
   return item;
 }
 
+const MAX_EPUB_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_EPUB_TEXT_BYTES = 40 * 1024 * 1024;
+
+function isRelevantEpubEntry(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower === 'meta-inf/container.xml' ||
+    lower.endsWith('.opf') ||
+    lower.endsWith('.xhtml') ||
+    lower.endsWith('.html') ||
+    lower.endsWith('.htm')
+  );
+}
+
 export async function importEpubFile(
   file: File,
   options: EpubExtractOptions,
   onProgress?: (stage: EpubImportStage) => void
 ): Promise<EpubImportResult> {
+  if (file.size > MAX_EPUB_FILE_BYTES) {
+    throw new Error('EPUB file is too large (max 50 MB).');
+  }
+
   onProgress?.('dict');
   const tokenizer = await getTokenizer();
 
   onProgress?.('unzip');
   const buf = new Uint8Array(await file.arrayBuffer());
-  const files = unzipSync(buf);
+  let totalTextBytes = 0;
+  const files = unzipSync(buf, {
+    filter(entry) {
+      if (!isRelevantEpubEntry(entry.name)) return false;
+      totalTextBytes += entry.originalSize;
+      if (totalTextBytes > MAX_EPUB_TEXT_BYTES) {
+        throw new Error('EPUB text content exceeds safety limit.');
+      }
+      return true;
+    },
+  });
 
-  const containerEntry = files['META-INF/container.xml'];
+  const hasEntry = (key: string): boolean => Object.hasOwn(files, key);
+  const containerEntry = hasEntry('META-INF/container.xml')
+    ? files['META-INF/container.xml']
+    : undefined;
   let opfPath = '';
   if (containerEntry) {
     const containerDoc = parseXmlDoc(strFromU8(containerEntry));
@@ -325,7 +356,7 @@ export async function importEpubFile(
   let title = file.name.replace(/\.epub$/i, '');
   const chapterPaths: string[] = [];
 
-  if (opfPath && files[opfPath]) {
+  if (opfPath && hasEntry(opfPath)) {
     const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
     const opfDoc = parseXmlDoc(strFromU8(files[opfPath]));
 
@@ -348,7 +379,7 @@ export async function importEpubFile(
       const idref = ref.getAttribute('idref');
       if (!idref) continue;
       const resolved = manifestMap.get(idref);
-      if (resolved && files[resolved]) {
+      if (resolved && hasEntry(resolved)) {
         chapterPaths.push(resolved);
       }
     }
@@ -368,7 +399,7 @@ export async function importEpubFile(
   const extracted: SentenceItem[] = [];
   let chaptersScanned = 0;
   for (const chPath of chapterPaths) {
-    const entry = files[chPath];
+    const entry = hasEntry(chPath) ? files[chPath] : undefined;
     if (!entry) continue;
     chaptersScanned += 1;
     for (const para of extractParagraphsFromXhtml(strFromU8(entry))) {

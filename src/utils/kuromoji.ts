@@ -34,11 +34,25 @@ function loadKuromojiScript(): Promise<KuromojiGlobal> {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>('script[data-kuromoji="true"]');
     if (existing) {
-      existing.addEventListener('load', () => {
-        if (window.kuromoji) resolve(window.kuromoji);
-        else reject(new Error('kuromoji failed to initialize'));
-      });
-      existing.addEventListener('error', () => reject(new Error('Failed to load kuromoji.js')));
+      existing.addEventListener(
+        'load',
+        () => {
+          if (window.kuromoji) resolve(window.kuromoji);
+          else {
+            existing.remove();
+            reject(new Error('kuromoji failed to initialize'));
+          }
+        },
+        { once: true }
+      );
+      existing.addEventListener(
+        'error',
+        () => {
+          existing.remove();
+          reject(new Error('Failed to load kuromoji.js'));
+        },
+        { once: true }
+      );
       return;
     }
 
@@ -48,7 +62,10 @@ function loadKuromojiScript(): Promise<KuromojiGlobal> {
     script.dataset.kuromoji = 'true';
     script.onload = () => {
       if (window.kuromoji) resolve(window.kuromoji);
-      else reject(new Error('kuromoji global missing after script load'));
+      else {
+        script.remove();
+        reject(new Error('kuromoji global missing after script load'));
+      }
     };
     script.onerror = () => {
       //drop the dead tag so a retry injects a fresh one instead of waiting on it forever

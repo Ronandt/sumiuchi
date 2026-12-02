@@ -55,12 +55,15 @@ async function networkFirstPage(request) {
     const response = await fetch(request);
     if (response.ok) {
       const cache = await caches.open(CORE_CACHE);
-      cache.put(isAppEntry ? './index.html' : request, response.clone());
+      cache.put(isAppEntry ? './index.html' : request, response.clone()).catch(() => {});
     }
     return response;
   } catch {
     //offline: any path falls back to the app shell (missing paths now 404 instead of serving index.html)
+    const core = await caches.open(CORE_CACHE);
     return (
+      (!isAppEntry && (await core.match(request))) ||
+      (await core.match('./index.html')) ||
       (!isAppEntry && (await caches.match(request))) ||
       (await caches.match('./index.html')) ||
       Response.error()
@@ -76,26 +79,44 @@ function isHtmlFallbackForAsset(request, response) {
 }
 
 async function cacheFirst(request) {
-  const cached = await caches.match(request);
-  if (cached && !isHtmlFallbackForAsset(request, cached)) return cached;
-  const response = await fetch(request);
-  if (response.ok && !isHtmlFallbackForAsset(request, response)) {
-    const cache = await caches.open(RUNTIME_CACHE);
-    cache.put(request, response.clone());
+  const core = await caches.open(CORE_CACHE);
+  const coreHit = await core.match(request);
+  if (coreHit && !isHtmlFallbackForAsset(request, coreHit)) return coreHit;
+
+  const runtime = await caches.open(RUNTIME_CACHE);
+  const runtimeHit = await runtime.match(request);
+  if (runtimeHit && !isHtmlFallbackForAsset(request, runtimeHit)) return runtimeHit;
+
+  try {
+    const response = await fetch(request);
+    if (response.ok && !isHtmlFallbackForAsset(request, response)) {
+      runtime.put(request, response.clone()).catch(() => {});
+    }
+    return response;
+  } catch {
+    return Response.error();
   }
-  return response;
 }
 
-async function staleWhileRevalidate(request) {
+async function staleWhileRevalidate(event, request) {
   const cache = await caches.open(RUNTIME_CACHE);
   const cached = await cache.match(request);
   const refresh = fetch(request)
     .then((response) => {
-      if (response.ok || response.type === 'opaque') cache.put(request, response.clone());
+      if (response.ok || response.type === 'opaque') {
+        return cache
+          .put(request, response.clone())
+          .catch(() => {})
+          .then(() => response);
+      }
       return response;
     })
-    .catch(() => cached);
-  return cached || refresh;
+    .catch(() => cached || Response.error());
+  if (cached) {
+    event.waitUntil(refresh);
+    return cached;
+  }
+  return refresh;
 }
 
 self.addEventListener('fetch', (event) => {
@@ -108,6 +129,6 @@ self.addEventListener('fetch', (event) => {
   } else if (url.origin === self.location.origin) {
     event.respondWith(cacheFirst(request));
   } else if (FONT_HOSTS.includes(url.hostname)) {
-    event.respondWith(staleWhileRevalidate(request));
+    event.respondWith(staleWhileRevalidate(event, request));
   }
 });

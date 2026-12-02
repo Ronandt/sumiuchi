@@ -71,11 +71,20 @@ export function createBook(
 
 //returns false if edge cases like storage quota exceeded
 export function saveBook(book: SavedBook): boolean {
+  let wroteBook = false;
   try {
     localStorage.setItem(BOOK_KEY, JSON.stringify(book));
+    wroteBook = true;
     localStorage.setItem(POSITION_KEY, String(book.position));
     return true;
   } catch {
+    if (wroteBook) {
+      try {
+        localStorage.removeItem(POSITION_KEY);
+      } catch {
+        //ignore
+      }
+    }
     return false;
   }
 }

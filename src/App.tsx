@@ -241,27 +241,35 @@ const EMPTY_COUNTERS: SessionCounters = {
 export default function App() {
 
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
-  const [initialSession] = useState<SessionPrefs>(() => {
+  const [initialBoot] = useState(() => {
     const saved = loadSessionPrefs();
-    const hasCustom = loadCustomText().trim().length > 0 || (loadCustomSource() === 'book' && loadBook() !== null);
+    const rawCustom = loadCustomText();
+    const savedBook = loadBook();
+    const activeBook = loadCustomSource() === 'book' ? savedBook : null;
+    const hasCustom = rawCustom.trim().length > 0 || activeBook !== null;
     const category = saved.category === 'custom' && !hasCustom ? saved.lastSentenceCategory : saved.category;
-    return { ...saved, category, mode: normalizeModeForCategory(category, saved.mode) };
+    return {
+      session: { ...saved, category, mode: normalizeModeForCategory(category, saved.mode) } as SessionPrefs,
+      rawCustom,
+      savedBook,
+      activeBook,
+    };
   });
+  const initialSession = initialBoot.session;
   const [category, setCategory] = useState<CategoryId>(initialSession.category);
   const [lastSentenceCategory, setLastSentenceCategory] = useState<CategoryId>(
     initialSession.lastSentenceCategory
   );
   const [mode, setMode] = useState<SessionMode>(initialSession.mode);
 
-  const [customRawText, setCustomRawText] = useState<string>(() => loadCustomText());
-  const bookRef = useRef<SavedBook | null>(loadCustomSource() === 'book' ? loadBook() : null);
-  const [savedBookInfo, setSavedBookInfo] = useState(() => describeBook(bookRef.current));
+  const [customRawText, setCustomRawText] = useState<string>(initialBoot.rawCustom);
+  const bookRef = useRef<SavedBook | null>(initialBoot.activeBook);
+  const [savedBookInfo, setSavedBookInfo] = useState(() => describeBook(initialBoot.savedBook));
   const [customSentences, setCustomSentences] = useState<SentenceItem[]>(() => {
-    if (bookRef.current) return sessionSentences(bookRef.current);
+    if (initialBoot.activeBook) return sessionSentences(initialBoot.activeBook);
     const cached = loadCustomSentences();
     if (cached) return cached;
-    const saved = loadCustomText();
-    return saved ? parseCustomText(saved) : [];
+    return initialBoot.rawCustom ? parseCustomText(initialBoot.rawCustom) : [];
   });
 
   const [queue, setQueue] = useState<SentenceItem[]>(() => {
@@ -310,28 +318,41 @@ export default function App() {
   const [tokenExpiresAt, setTokenExpiresAt] = useState(() => getTokenExpiresAt());
   const profileStatsRef = useRef<ProfileStats>(profileStats);
   profileStatsRef.current = profileStats;
+  const syncGenRef = useRef(0);
+  const syncInFlightRef = useRef(0);
 
-  //upload after a run; local stats are already saved, so failures only flip the label to paused
+  //upload after a run; local stats are already saved, so failures flip the label to paused and surface non-expiry errors
   const syncProfileInBackground = useCallback((nextProfile: ProfileStats) => {
     if (getTokenExpiresAt() === 0) {
       if (getLinkedGoogleUser()) setSyncPaused(true);
       return;
     }
+    const gen = syncGenRef.current;
+    syncInFlightRef.current += 1;
     setSyncBusy(true);
     pushProfileIfSignedIn(nextProfile)
       .then((merged) => {
+        if (syncGenRef.current !== gen) return;
         if (merged) {
           profileStatsRef.current = merged;
           saveProfileStats(merged);
           setProfileStats(merged);
+          setSyncError(null);
         } else {
           setSyncPaused(true);
         }
       })
       .catch((err) => {
-        if (err instanceof SyncExpiredError) setSyncPaused(true);
+        if (syncGenRef.current !== gen) return;
+        setSyncPaused(true);
+        if (!(err instanceof SyncExpiredError)) {
+          setSyncError(err instanceof Error ? err.message : 'Google sync failed');
+        }
       })
-      .finally(() => setSyncBusy(false));
+      .finally(() => {
+        syncInFlightRef.current = Math.max(0, syncInFlightRef.current - 1);
+        if (syncInFlightRef.current === 0) setSyncBusy(false);
+      });
   }, []);
 
   //flip to paused the moment the hour-long token runs out, so "Synced" is never stale
@@ -762,24 +783,32 @@ export default function App() {
       showCustomModal ||
       showHistoryModal ||
       showInfoModal ||
+      showChangelogModal ||
       showDisplayPopover
     ) {
       setIsFocusActive(false);
       mouseOriginRef.current = null;
     }
-  }, [settings.focusMode, showCustomModal, showHistoryModal, showInfoModal, showDisplayPopover]);
+  }, [
+    settings.focusMode,
+    showCustomModal,
+    showHistoryModal,
+    showInfoModal,
+    showChangelogModal,
+    showDisplayPopover,
+  ]);
 
   useEffect(() => {
     const onCompositionStart = (e: CompositionEvent) => {
       if (settings.inputMode === 'ime') return;
       //android gboard fires compositionstart on english words; touch input notifies on non-ascii instead
       if ((e.target as HTMLElement | null)?.classList.contains('touch-romaji-input')) return;
-      if (showCustomModal || showHistoryModal || showInfoModal) return;
+      if (showCustomModal || showHistoryModal || showInfoModal || showChangelogModal) return;
       setImeWarning(true);
     };
     window.addEventListener('compositionstart', onCompositionStart);
     return () => window.removeEventListener('compositionstart', onCompositionStart);
-  }, [settings.inputMode, showCustomModal, showHistoryModal, showInfoModal]);
+  }, [settings.inputMode, showCustomModal, showHistoryModal, showInfoModal, showChangelogModal]);
 
   const handleImeStart = useCallback(() => {
     if (runResult || finishedRef.current) return;
@@ -1344,10 +1373,13 @@ export default function App() {
   };
 
   const handleGoogleSync = async () => {
+    const gen = syncGenRef.current;
+    syncInFlightRef.current += 1;
     setSyncBusy(true);
     setSyncError(null);
     try {
       const { user, merged } = await signInAndSyncProfile(profileStatsRef.current);
+      if (syncGenRef.current !== gen) return;
       profileStatsRef.current = merged;
       saveProfileStats(merged);
       setProfileStats(merged);
@@ -1355,16 +1387,19 @@ export default function App() {
       setSyncPaused(false);
       setTokenExpiresAt(getTokenExpiresAt());
     } catch (err) {
+      if (syncGenRef.current !== gen) return;
       const msg = err instanceof Error ? err.message : 'Google sync failed';
       if (msg !== 'cancelled') {
         setSyncError(msg);
       }
     } finally {
-      setSyncBusy(false);
+      syncInFlightRef.current = Math.max(0, syncInFlightRef.current - 1);
+      if (syncInFlightRef.current === 0) setSyncBusy(false);
     }
   };
 
   const handleGoogleSignOut = () => {
+    syncGenRef.current += 1;
     signOutGoogle();
     setGoogleUser(null);
     setSyncPaused(false);
@@ -1590,7 +1625,7 @@ export default function App() {
           closing={customModal.closing}
           initialText={customRawText}
           initialTab={bookRef.current ? 'epub' : 'text'}
-          savedBook={savedBookInfo ?? describeBook(loadBook())}
+          savedBook={savedBookInfo}
           language={settings.language}
           mixCustomIntoAll={settings.mixCustomIntoAll}
           onToggleMixCustom={(enabled) => handleUpdateSettings({ mixCustomIntoAll: enabled })}

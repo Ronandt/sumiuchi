@@ -49,6 +49,17 @@ describe('parseCustomText', () => {
     ]);
   });
 
+  it('does not suffer quadratic backtracking on long lines without brackets', () => {
+    const longLine = 'あ'.repeat(50_000);
+    const start = performance.now();
+    const items = parseCustomText(longLine);
+    const elapsedMs = performance.now() - start;
+
+    expect(items).toHaveLength(1);
+    expect(items[0].kana.length).toBe(50_000);
+    expect(elapsedMs).toBeLessThan(200);
+  });
+
   it('detects plain Japanese kanji text and auto-generates readings with a tokenizer', () => {
     const raw = '明日は東京へ行く。雨が降る。';
     expect(customTextNeedsReadings(raw)).toBe(true);

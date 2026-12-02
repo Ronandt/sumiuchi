@@ -5,7 +5,7 @@ import { isTypeableReading, KANJI_RE, readTokens } from '../utils/japaneseReadin
 
 export { katakanaToHiragana };
 
-const INLINE_FURIGANA_RE = /[^[\]]+\[[^[\]]+\]/;
+const INLINE_FURIGANA_RE = /[^[\]]\[[^[\]]+\]/;
 
 //ONLY SHOW kana, kanji, ascii/full-width alnum, and the punctuation the engine knows
 const DISPLAY_TEXT_RE =
@@ -142,7 +142,7 @@ function extractCandidates(raw: string): ParsedCandidate[] {
     }
 
     // 日本語[にほんご]
-    if (INLINE_FURIGANA_RE.test(line)) {
+    if (line.includes('[') && INLINE_FURIGANA_RE.test(line)) {
       const parsed = parseInlineFurigana(line);
       pushCandidate(candidates, parsed.text, parsed.kana, false);
       continue;

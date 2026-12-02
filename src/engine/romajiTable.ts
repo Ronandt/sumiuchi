@@ -305,6 +305,7 @@ export const DIGRAM_KANA_ROMAJI: Record<string, readonly string[]> = Object.from
 );
 
 export const JAPANESE_PUNCTUATION_REGEX = /[、。「」！？・]/g;
+export const JAPANESE_PUNCTUATION_TEST_REGEX = /[、。「」！？・]/;
 
 export function getSingleKanaRomaji(ch: string): readonly string[] {
   const mapped = SINGLE_KANA_ROMAJI[ch];
