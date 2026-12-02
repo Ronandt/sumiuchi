@@ -22,6 +22,7 @@ import type {
   SentenceItem,
   SessionMode,
   UserSettings,
+  WordReveal,
 } from './types';
 import {
   clearPendingRomaji,
@@ -32,6 +33,7 @@ import {
   processKeystroke,
 } from './engine/typingEngine';
 import { JIS_KANA_CODE_MAP } from './engine/jisKanaTable';
+import { alignToActiveKana } from './engine/textAlignment';
 import { classifySentence } from './engine/difficulty';
 import { getSentencesByCategory } from './data/sentences';
 import { parseCustomText } from './data/customParser';
@@ -345,6 +347,7 @@ export default function App() {
   );
   const kpmHistoryRef = useRef<number[]>([]);
   const typedSentencesRef = useRef<SentenceItem[]>([]);
+  const revealsRef = useRef<WordReveal[]>([]);
   const lastSampledSecRef = useRef<number>(0);
   const countersRef = useRef<SessionCounters>(EMPTY_COUNTERS);
   const engineStateRef = useRef<EngineState>(engineState);
@@ -446,6 +449,7 @@ export default function App() {
       startedAtRef.current = null;
       kpmHistoryRef.current = [];
       typedSentencesRef.current = [];
+      revealsRef.current = [];
       lastSampledSecRef.current = 0;
       countersRef.current = { ...EMPTY_COUNTERS, mistypedKana: {} };
       queueRef.current = runQueue;
@@ -558,13 +562,13 @@ export default function App() {
 
       const touched = typedSentencesRef.current;
       const seenTexts = new Set<string>();
+      const revealedLineTexts = new Set(revealsRef.current.map((reveal) => reveal.sentenceText));
       const runSentences: SentenceItem[] = [];
-      for (const s of touched) {
-        if (!seenTexts.has(s.text)) {
-          seenTexts.add(s.text);
-          runSentences.push(s);
-          if (runSentences.length >= 30) break;
-        }
+      for (const sentence of touched) {
+        if (seenTexts.has(sentence.text)) continue;
+        if (runSentences.length >= 30 && !revealedLineTexts.has(sentence.text)) continue;
+        seenTexts.add(sentence.text);
+        runSentences.push(sentence);
       }
 
       const result: RunResult = {
@@ -582,6 +586,7 @@ export default function App() {
         durationSeconds: Math.round(rawSec),
         kpmHistory: historySamples,
         mistypedKana: { ...finalCounters.mistypedKana },
+        reveals: [...revealsRef.current],
         sentences: runSentences,
       };
 
@@ -846,10 +851,35 @@ export default function App() {
   }, []);
 
   const handleSpacePeek = useCallback(() => {
-    if (!settings.showKana || !settings.showRomaji) {
-      setPeekTrigger((n) => n + 1);
+    if (settings.showKana && settings.showRomaji) return;
+
+    const currentEngine = engineStateRef.current;
+    const activeSegment = alignToActiveKana(
+      currentEngine.sentence.text,
+      currentEngine.sentence.kana,
+      currentEngine.normalizedKana,
+      settings.includePunctuation
+    ).find(
+      (segment) =>
+        segment.kanaEnd > segment.kanaStart &&
+        currentEngine.kanaIndex >= segment.kanaStart &&
+        currentEngine.kanaIndex < segment.kanaEnd
+    );
+
+    if (activeSegment?.kind === 'kanji' && activeSegment.reading) {
+      revealsRef.current.push({
+        sentenceText: currentEngine.sentence.text,
+        vocab: activeSegment.text,
+        furigana: activeSegment.reading,
+        difficulty: currentEngine.sentence.difficulty,
+      });
+      if (!typedSentencesRef.current.some((sentence) => sentence.text === currentEngine.sentence.text)) {
+        typedSentencesRef.current.push(currentEngine.sentence);
+      }
     }
-  }, [settings.showKana, settings.showRomaji]);
+
+    setPeekTrigger((n) => n + 1);
+  }, [settings.includePunctuation, settings.showKana, settings.showRomaji]);
 
   const handleRomajiKey = useCallback(
     (key: string) => {
@@ -1389,7 +1419,7 @@ export default function App() {
             onRomajiBackspace={handleRomajiBackspace}
             onSpacePeek={handleSpacePeek}
             onTouchKeyboardClosed={() => setIsFocusActive(false)}
-            onTriggerPeek={() => setPeekTrigger((n) => n + 1)}
+            onTriggerPeek={handleSpacePeek}
             onRestart={() => resetSession()}
             onSkip={handleSkipSentence}
             onFinishEndless={() => finishSession(countersRef.current)}

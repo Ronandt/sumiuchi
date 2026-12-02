@@ -114,7 +114,7 @@ export interface UiCopy {
   shareCopyImage: string;
   shareDownload: string;
   shareCopyText: string;
-  resultsShareText: (kpm: number, accuracy: number, label: string) => string;
+  resultsShareText: (kpm: number, accuracy: number, label: string, reveals: number) => string;
   resultsSourcePrefix: string;
   resultsRecentTitle: string;
   resultsClearHistory: string;
@@ -125,6 +125,7 @@ export interface UiCopy {
   colWpm: string;
   colAccuracy: string;
   colCompleted: string;
+  colReveals: string;
   historyTitle: string;
   historyBestWpmSub: string;
   historyBestAccSub: string;
@@ -133,6 +134,16 @@ export interface UiCopy {
   historyRetry: string;
   historyRetryAll: string;
   historyExpandHint: string;
+  historyTabReveals: string;
+  historyRevealsLabel: string;
+  historyRevealLevelLabel: string;
+  historyRevealVocabLabel: string;
+  historyRevealFuriganaLabel: string;
+  historyRevealCountLabel: string;
+  historyRevealsEmpty: string;
+  historyExportReveals: string;
+  historyExportCopied: string;
+  historyExportFailed: string;
   customTitle: string;
   customTipFuriganaTitle: string;
   customTipPipeTitle: string;
@@ -324,7 +335,7 @@ const JA_COPY: UiCopy = {
   shareCopyImage: '画像をコピー',
   shareDownload: '保存',
   shareCopyText: 'テキストをコピー',
-  resultsShareText: (kpm, accuracy, label) => `墨打で ${kpm} KPM（正確率 ${accuracy}%）· ${label}`,
+  resultsShareText: (kpm, accuracy, label, reveals) => `墨打で ${kpm} KPM（正確率 ${accuracy}%）· ${label} · Reveals: ${reveals}`,
   resultsSourcePrefix: '出典: ',
   resultsRecentTitle: '最近の記録',
   resultsClearHistory: '履歴をクリア',
@@ -335,6 +346,7 @@ const JA_COPY: UiCopy = {
   colWpm: 'WPM',
   colAccuracy: '正確率',
   colCompleted: '完了文',
+  colReveals: 'Reveals',
   historyTitle: 'プロフィール',
   historyBestWpmSub: '総合ベスト時',
   historyBestAccSub: '総合ベスト時',
@@ -343,6 +355,16 @@ const JA_COPY: UiCopy = {
   historyRetry: '再挑戦',
   historyRetryAll: 'すべて再挑戦',
   historyExpandHint: 'クリックして文を表示',
+  historyTabReveals: 'Reveals',
+  historyRevealsLabel: 'Reveals',
+  historyRevealLevelLabel: 'Level',
+  historyRevealVocabLabel: 'Vocabulary',
+  historyRevealFuriganaLabel: 'Furigana',
+  historyRevealCountLabel: 'Count',
+  historyRevealsEmpty: 'No revealed words yet. Reveal a reading during a run to see it here.',
+  historyExportReveals: 'Export reveals',
+  historyExportCopied: 'Copied to clipboard',
+  historyExportFailed: 'Could not copy to clipboard',
   customTitle: 'カスタムテキストで練習',
   customTipFuriganaTitle: 'ふりがな形式',
   customTipPipeTitle: 'パイプ区切り（1行1文）',
@@ -577,7 +599,7 @@ const EN_COPY: UiCopy = {
   shareCopyImage: 'Copy image',
   shareDownload: 'Download',
   shareCopyText: 'Copy text',
-  resultsShareText: (kpm, accuracy, label) => `${kpm} KPM at ${accuracy}% accuracy on 墨打 Sumiuchi · ${label}`,
+  resultsShareText: (kpm, accuracy, label, reveals) => `${kpm} KPM at ${accuracy}% accuracy on 墨打 Sumiuchi · ${label} · Reveals: ${reveals}`,
   resultsSourcePrefix: 'Source: ',
   resultsRecentTitle: 'Recent runs',
   resultsClearHistory: 'Clear history',
@@ -588,6 +610,7 @@ const EN_COPY: UiCopy = {
   colWpm: 'WPM',
   colAccuracy: 'Acc',
   colCompleted: 'Lines',
+  colReveals: 'Reveals',
   historyTitle: 'Profile',
   historyBestWpmSub: 'on best KPM run',
   historyBestAccSub: 'on best KPM run',
@@ -596,6 +619,16 @@ const EN_COPY: UiCopy = {
   historyRetry: 'Retry',
   historyRetryAll: 'Retry all',
   historyExpandHint: 'Click to view lines',
+  historyTabReveals: 'Reveals',
+  historyRevealsLabel: 'Reveals',
+  historyRevealLevelLabel: 'Level',
+  historyRevealVocabLabel: 'Vocabulary',
+  historyRevealFuriganaLabel: 'Furigana',
+  historyRevealCountLabel: 'Count',
+  historyRevealsEmpty: 'No revealed words yet. Reveal a reading during a run to see it here.',
+  historyExportReveals: 'Export reveals',
+  historyExportCopied: 'Copied to clipboard',
+  historyExportFailed: 'Could not copy to clipboard',
   customTitle: 'Custom text',
   customTipFuriganaTitle: 'Inline furigana',
   customTipPipeTitle: 'Pipe-separated (1 per line)',

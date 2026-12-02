@@ -375,6 +375,11 @@ export function ResultsScreen({
             {result.durationSeconds}s · {displayModeLabel}
           </div>
         </div>
+        <div className="results-metric">
+          <div className="results-metric-label">Reveals</div>
+          <div className="results-metric-value">{result.reveals?.length ?? 0}</div>
+          <div className="results-metric-sub">shown in run</div>
+        </div>
       </div>
 
       <div className="results-grid">

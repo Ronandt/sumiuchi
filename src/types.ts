@@ -80,6 +80,13 @@ export interface TextSegment {
   isPunctuation?: boolean;
 }
 
+export interface WordReveal {
+  sentenceText: string;
+  vocab: string;
+  furigana: string;
+  difficulty?: SentenceItem['difficulty'];
+}
+
 export interface RunResult {
   id: string;
   timestamp: number;
@@ -96,4 +103,5 @@ export interface RunResult {
   kpmHistory: number[];
   mistypedKana: Record<string, number>;
   sentences?: SentenceItem[];
+  reveals?: WordReveal[];
 }
