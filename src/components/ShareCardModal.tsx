@@ -33,7 +33,12 @@ export function ShareCardModal({
   const [done, setDone] = useState<Done>(null);
 
   const siteUrl = window.location.origin + '/';
-  const shareText = t.resultsShareText(result.kpm, result.accuracy, `${categoryLabel} · ${modeLabel}`);
+  const shareText = t.resultsShareText(
+    result.kpm,
+    result.accuracy,
+    `${categoryLabel} · ${modeLabel}`,
+    result.reveals?.length ?? 0
+  );
   const fileName = `sumiuchi-${result.kpm}kpm.png`;
 
   useEffect(() => {

@@ -214,6 +214,7 @@ export async function renderShareCard(result: RunResult, opts: CardOptions): Pro
     [ja ? '正確率' : 'Accuracy', `${result.accuracy}%`],
     ['WPM', String(result.wpm)],
     [ja ? '最大連続' : 'Max streak', String(result.maxStreak)],
+    ['Reveals', String(result.reveals?.length ?? 0)],
   ];
   stats.forEach(([label, value], i) => {
     const y = 214 + i * 58;

@@ -13,7 +13,7 @@ export function formatRunDate(ts: number): string {
 }
 
 //drawer rows etc
-export const HISTORY_COLUMN_COUNT = 7;
+export const HISTORY_COLUMN_COUNT = 8;
 
 export function HistoryTableHead({ language }: { language: UiLanguage }) {
   const t = getUiCopy(language);
@@ -27,6 +27,7 @@ export function HistoryTableHead({ language }: { language: UiLanguage }) {
         <th className="num">{t.colWpm}</th>
         <th className="num">{t.colAccuracy}</th>
         <th className="num">{t.colCompleted}</th>
+        <th className="num">{t.colReveals}</th>
       </tr>
     </thead>
   );
@@ -64,6 +65,7 @@ export function HistoryCells({ item, language, dateLead, isPersonalBest = false 
       <td className="num muted-num">
         {language === 'en' ? item.sentencesCompleted : `${item.sentencesCompleted}文`}
       </td>
+      <td className="num muted-num">{item.reveals?.length ?? 0}</td>
     </>
   );
 }

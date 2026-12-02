@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
-import type { RunResult, SentenceItem } from '../types';
+import type { RunResult, SentenceItem, WordReveal } from '../types';
 import type { PersonalBestsMap } from '../utils/storage';
 import {
   computeLevel,
@@ -7,6 +7,7 @@ import {
   getAverageWpm,
   type ProfileStats,
 } from '../utils/profileStats';
+import { getRevealCounts } from '../utils/revealStats';
 import { isGoogleSyncConfigured, type GoogleUserInfo } from '../utils/googleDriveSync';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
 import { HISTORY_COLUMN_COUNT, HistoryCells, HistoryTableHead } from './HistoryTable';
@@ -67,14 +68,78 @@ export function HistoryModal({
   closing = false,
 }: HistoryModalProps) {
   const t = getUiCopy(language);
-  const [tab, setTab] = useState<'stats' | 'history'>('stats');
+  const [tab, setTab] = useState<'stats' | 'history' | 'reveals'>('stats');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   //clearing is permanent, so it takes a second click
   const [confirmClear, setConfirmClear] = useState(false);
+  const [exportStatus, setExportStatus] = useState<'copied' | 'error' | null>(null);
   const levelInfo = computeLevel(profileStats.totalChars);
   const avgWpm = getAverageWpm(profileStats);
   const avgKpm = getAverageKpm(profileStats);
   const driveSyncEnabled = isGoogleSyncConfigured();
+  const revealedWords = useMemo(() => getRevealCounts(history), [history]);
+  const exportReveals = async () => {
+    setExportStatus(null);
+    const rows = revealedWords.map(({ vocab, furigana }) => `${vocab}\t${furigana}`).join('\n');
+    try {
+      await navigator.clipboard.writeText(rows);
+      setExportStatus('copied');
+    } catch {
+      setExportStatus('error');
+    }
+  };
+
+  const revealsContent = revealedWords.length === 0 ? (
+    <div className="editorial-empty">{t.historyRevealsEmpty}</div>
+  ) : (
+    <div className="profile-reveals-content">
+      <div className="profile-reveals-actions">
+        <span className="profile-reveals-copy-status" role="status" aria-live="polite">
+          {exportStatus === 'copied'
+            ? t.historyExportCopied
+            : exportStatus === 'error'
+              ? t.historyExportFailed
+              : ''}
+        </span>
+        <button
+          type="button"
+          className="editorial-btn-secondary"
+          onClick={exportReveals}
+          title="Copies vocabulary and furigana as tab-separated text"
+        >
+          {t.historyExportReveals}
+        </button>
+      </div>
+      <div className="history-table-wrap">
+        <table className="history-table profile-reveal-table">
+          <thead>
+            <tr>
+              <th>{t.historyRevealLevelLabel}</th>
+              <th>{t.historyRevealVocabLabel}</th>
+              <th>{t.historyRevealFuriganaLabel}</th>
+              <th className="num">{t.historyRevealCountLabel}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {revealedWords.map((reveal) => (
+              <tr key={reveal.vocab}>
+                <td>
+                  {reveal.level !== null ? (
+                    <span className={`meta-diff meta-diff-${reveal.level}`}>Lv.{reveal.level}</span>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
+                <td className="profile-reveal-vocab" lang="ja">{reveal.vocab}</td>
+                <td className="profile-reveal-reading" lang="ja">{reveal.furigana}</td>
+                <td className="num profile-reveal-count">{reveal.count.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 
   const recentAccSlice = history.slice(0, 10);
   const avgAccuracy =
@@ -158,6 +223,18 @@ export function HistoryModal({
                 : history.length > 0
                   ? `記録 (${history.length})`
                   : '記録'}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'reveals'}
+              className={`modal-tab-btn ${tab === 'reveals' ? 'active' : ''}`}
+              onClick={() => {
+                setTab('reveals');
+                setConfirmClear(false);
+              }}
+            >
+              {t.historyTabReveals}
             </button>
           </div>
           {driveSyncEnabled && (
@@ -315,14 +392,21 @@ export function HistoryModal({
                 </div>
               )}
             </>
-          ) : history.length === 0 ? (
+          ) : tab === 'history' && history.length === 0 ? (
             <div className="editorial-empty">{t.historyEmpty}</div>
-          ) : (
+          ) : tab === 'history' ? (
             <div className="history-table-wrap">
               <table className="history-table">
                 <HistoryTableHead language={language} />
                 <tbody>
                   {history.map((item) => {
+                    const reveals = Array.isArray(item.reveals) ? item.reveals : [];
+                    const revealsBySentenceText = new Map<string, WordReveal[]>();
+                    for (const reveal of reveals) {
+                      const sentenceReveals = revealsBySentenceText.get(reveal.sentenceText);
+                      if (sentenceReveals) sentenceReveals.push(reveal);
+                      else revealsBySentenceText.set(reveal.sentenceText, [reveal]);
+                    }
                     const hasSentences = Boolean(item.sentences && item.sentences.length > 0);
                     const isExpanded = hasSentences && expandedId === item.id;
                     const isPb = bestIdByMode.get(item.modeLabel) === item.id;
@@ -390,6 +474,23 @@ export function HistoryModal({
                                         {sent.source && (
                                           <span className="history-sentence-source">{sent.source}</span>
                                         )}
+                                        {revealsBySentenceText.has(sent.text) && (
+                                          <div className="history-reveal-list">
+                                            <span className="history-reveal-heading">{t.historyRevealsLabel}</span>
+                                            {(revealsBySentenceText.get(sent.text) ?? []).map(
+                                              (reveal, revealIndex) => (
+                                                <div
+                                                  key={`${item.id}-${idx}-${revealIndex}`}
+                                                  className="history-reveal-row"
+                                                  lang="ja"
+                                                >
+                                                  <span className="history-reveal-vocab">{reveal.vocab}</span>
+                                                  <span className="history-reveal-reading">{reveal.furigana}</span>
+                                                </div>
+                                              )
+                                            )}
+                                          </div>
+                                        )}
                                       </div>
                                       <button
                                         type="button"
@@ -415,7 +516,7 @@ export function HistoryModal({
                 </tbody>
               </table>
             </div>
-          )}
+          ) : revealsContent}
         </div>
 
         <div className="modal-footer">

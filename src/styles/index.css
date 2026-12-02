@@ -1570,6 +1570,7 @@ button:focus-visible {
   /*surface New run / Retry right under the headline stats so mobile users never have to scroll to continue*/
   .results-strip {
     order: 1;
+    grid-template-columns: var(--results-cols);
   }
   .results-actions {
     order: 2;
@@ -1587,7 +1588,7 @@ button:focus-visible {
 
 .results-strip {
   display: grid;
-  grid-template-columns: var(--results-cols);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 20px var(--results-col-gap);
   padding-bottom: 22px;
   border-bottom: 1px solid var(--border);
@@ -2288,6 +2289,44 @@ button:focus-visible {
   gap: 16px;
 }
 
+.profile-reveal-table {
+  min-width: 420px;
+}
+
+.profile-reveal-table th,
+.profile-reveal-table td {
+  white-space: nowrap;
+}
+.profile-reveals-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.profile-reveals-copy-status {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+
+.profile-reveal-table td.profile-reveal-vocab {
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+
+.profile-reveal-table td.profile-reveal-reading {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.profile-reveal-table td.profile-reveal-count {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
 @media (max-width: 600px) {
   .profile-stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2414,7 +2453,7 @@ button:focus-visible {
 
 .history-sentence-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   padding: 6px 0;
@@ -2443,6 +2482,37 @@ button:focus-visible {
   font-size: 0.72rem;
   color: var(--text-muted);
 }
+
+.history-reveal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+}
+.history-reveal-heading {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.history-reveal-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 0.76rem;
+}
+
+.history-reveal-vocab {
+  color: var(--text-primary);
+}
+
+.history-reveal-reading {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+
 
 .history-retry-btn {
   flex-shrink: 0;

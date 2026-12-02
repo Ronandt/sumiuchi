@@ -19,12 +19,18 @@ export const CHANGELOG: ChangelogEntry[] = [
     items: {
       en: [
         'Added sharing: post your result as an image card.',
+        'Added reveal history beneath run lines and a deduplicated, frequency-sorted Reveals tab in Profile.',
+        'Added reveal counts to the recap, share cards, and run history.',
+        'Added an SRS-friendly TSV export for Reveals.',
         'Improved the typing engine.',
         'Updated the corpus, new sentences, and fixed readings.',
         'Minor bug fixes.',
       ],
       ja: [
         '結果を画像カードで共有できるように。',
+        '各ランの文ごとに読みを表示した語を記録し、プロフィールに出現回数順の「Reveals」タブを追加。',
+        '結果画面・共有カード・履歴にRevealsの回数を追加。',
+        'Revealsから単語と読みをSRS向けのTSV形式でコピーできるように。',
         'タイピングエンジンを改善。',
         '収録文を更新し、読みを修正。',
         '不具合を修正。',
