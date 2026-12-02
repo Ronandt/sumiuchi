@@ -660,6 +660,13 @@ def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
         ):
             #何を / 何が / 何も / 何か / 何よりも / 何やら read なに; sudachi likes なん
             kana_out.append("なに")
+        elif (
+            surf == "等"
+            and m_idx > 0
+            and morphemes[m_idx - 1].part_of_speech()[0] in ("動詞", "形容詞", "助動詞")
+        ):
+            #つかめない等 / 読む等: after a verb or adjective 等 is always など
+            kana_out.append("など")
         elif surf.startswith("言") and m.reading_form().startswith("ユ"):
             #言う as ゆう is how it sounds, but the standard kana (and what people type) is いう
             kana_out.append("い" + katakana_to_hiragana(m.reading_form()[1:]))
