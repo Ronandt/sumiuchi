@@ -17,12 +17,12 @@ No accounts · No backend · Works offline
 ---
 
 ## Features
-
+- **Local EPUB & custom text**: Drag and drop local Japanese `.epub` files (parsed 100% in the browser via `fflate` + `kuromoji.js`, with saved reading position) or paste `漢字[かんじ]` / `text | kana` lines. Optionally blend your custom/book lines into normal practice.
 - **Direct romaji input (default)**: Type Japanese straight in romaji with no OS IME or Space/Shift kanji conversion. Supports Hepburn, Kunrei-shiki, Nihon-shiki, extended loanwords, and split small-kana (`teli`/`texi`, `kixyo`, etc.).
 - **Japanese IME & mobile input (optional)**: Switch to your OS Japanese IME, JIS Kana, or mobile touch/flick keyboard anytime. Accepts both converted kanji and kana commits.
 - **Native Japanese corpus (`Lv.0`–`Lv.6`)**: Strictly native Japanese sentences spanning `Beginner`, `Everyday`, `Popular Reads`, `Literature`, `Advanced`, `Esoteric`, `Long` passages, and a 3-line scrolling `Words` mode (1,100+ words). Practice in `15s` / `30s` / `60s` / `120s`, `1` / `5` / `10` / `20` lines, `10` / `25` / `50` / `100` words, or `Endless` (`Ctrl+Enter` / `Cmd+Enter` to finish).
+-**SRS Export**: Track kanji readings you peeked during runs and copy or download them as TSV for Anki or jpdb.io or any other SRS tools.
 - **Furigana & reading peek**: Toggle furigana (`Off`, `Names`, `Rare` non-Jōyō kanji, `All`) with zero layout shift, per-kanji progress fill, optional kana/romaji/English hints, and `Space` mid-line peek.
-- **Local EPUB & custom text**: Drag and drop local Japanese `.epub` files (parsed 100% in the browser via `fflate` + `kuromoji.js`, with saved reading position) or paste `漢字[かんじ]` / `text | kana` lines. Optionally blend your custom/book lines into normal practice.
 - **Profile stats, history & optional Google Drive sync**: Local run history, personal bests, WPM/KPM pace chart, mistyped-kana breakdown, sentence review, exact-queue retry (`R`), cumulative `Lv.N` progression, and optional client-side Google Drive (`appDataFolder`) profile sync.
 - **Calm ink-and-paper UI & offline PWA**: Ink Dark & Washi Light themes, `Noto Sans JP` / `Noto Serif JP` font toggle, Focus Mode, subtle keystroke audio, auto-detected `EN / 日本語` UI, and installable offline PWA support.
 
