@@ -18,11 +18,13 @@ const TYPED_PUNCTUATION_SET = new Set(['、', '。', '「', '」', '！', '？']
 const DISPLAY_ONLY_SEPARATORS = new Set(['・']);
 
 function isKanjiChar(ch: string): boolean {
-  const code = ch.charCodeAt(0);
+  const code = ch.codePointAt(0);
+  if (code === undefined) return false;
   return (
     (code >= 0x4e00 && code <= 0x9fff) ||
     (code >= 0x3400 && code <= 0x4dbf) ||
     (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0x20000 && code <= 0x2a6df) ||
     ch === '々' ||
     ch === '〆'
   );
@@ -54,15 +56,15 @@ function isWhitespaceChar(ch: string): boolean {
   return /\s/.test(ch);
 }
 
-function classifyChar(text: string, idx: number, prevKind: TokenKind | null): TokenKind {
-  const ch = text[idx];
+function classifyChar(chars: readonly string[], idx: number, prevKind: TokenKind | null): TokenKind {
+  const ch = chars[idx];
   if (isWhitespaceChar(ch) || DISPLAY_ONLY_SEPARATORS.has(ch)) return 'space';
   if (TYPED_PUNCTUATION_SET.has(ch)) return 'punctuation';
 
   //treat ヶ/ヵ as kanji when adjacent to kanji (cases like 一ヶ月, 三ヵ月)
   if (ch === 'ヶ' || ch === 'ヵ') {
     const prevIsKanji = prevKind === 'kanji';
-    const nextIsKanji = idx + 1 < text.length && isKanjiChar(text[idx + 1]);
+    const nextIsKanji = idx + 1 < chars.length && isKanjiChar(chars[idx + 1]);
     if (prevIsKanji || nextIsKanji) {
       return 'kanji';
     }
@@ -84,28 +86,29 @@ function classifyChar(text: string, idx: number, prevKind: TokenKind | null): To
 }
 
 function tokenizeText(text: string): RawToken[] {
+  const chars = Array.from(text);
   const tokens: RawToken[] = [];
   let i = 0;
 
-  while (i < text.length) {
+  while (i < chars.length) {
     const prevKind = tokens.length > 0 ? tokens[tokens.length - 1].kind : null;
-    const kind = classifyChar(text, i, prevKind);
+    const kind = classifyChar(chars, i, prevKind);
 
     if (kind === 'punctuation' || kind === 'other') {
-      const ch = text[i];
+      const ch = chars[i];
       tokens.push({ text: ch, kind, normalized: ch });
       i++;
       continue;
     }
 
     let j = i + 1;
-    while (j < text.length) {
-      const nextKind = classifyChar(text, j, kind);
+    while (j < chars.length) {
+      const nextKind = classifyChar(chars, j, kind);
       if (nextKind !== kind) break;
       j++;
     }
 
-    const slice = text.slice(i, j);
+    const slice = chars.slice(i, j).join('');
     const normalized =
       kind === 'katakana' || kind === 'hiragana' || kind === 'alnum'
         ? normalizeKana(slice, true)
@@ -362,26 +365,63 @@ function alignProportionally(
 }
 
 //normalizedKana has the word-gap spaces stripped, and without them adjacent kanji words (咄嗟　縹渺) split anywhere.
-//put the gaps back from the raw kana, shifting the ones after an alternate-reading swap by its length change
+//put the gaps back from the raw kana, shifting every gap across one or more alternate-reading swaps
 export function wordGapPositions(rawKana: string, activeKana: string, includePunctuation: boolean): number[] {
   const parts = rawKana.split(/[ 　]/);
   if (parts.length === 1) return [];
   const orig = normalizeKana(rawKana, includePunctuation);
 
-  let prefix = 0;
-  while (prefix < orig.length && orig[prefix] === activeKana[prefix]) prefix++;
-  let suffix = 0;
-  const maxSuffix = Math.min(orig.length, activeKana.length) - prefix;
-  while (suffix < maxSuffix && orig[orig.length - 1 - suffix] === activeKana[activeKana.length - 1 - suffix]) suffix++;
-  const delta = activeKana.length - orig.length;
-
-  const gaps: number[] = [];
+  const origGaps: number[] = [];
   let pos = 0;
   for (let i = 0; i < parts.length - 1; i++) {
     pos += normalizeKana(parts[i], includePunctuation).length;
-    gaps.push(pos >= orig.length - suffix ? pos + delta : pos);
+    origGaps.push(pos);
   }
-  return gaps;
+  if (orig === activeKana) return origGaps;
+
+  const M = orig.length;
+  const N = activeKana.length;
+  const stride = N + 1;
+  const dp = new Int32Array((M + 1) * stride);
+  for (let i = 1; i <= M; i++) dp[i * stride] = i;
+  for (let j = 1; j <= N; j++) dp[j] = j;
+
+  for (let i = 1; i <= M; i++) {
+    const chO = orig.charCodeAt(i - 1);
+    const row = i * stride;
+    const prevRow = (i - 1) * stride;
+    for (let j = 1; j <= N; j++) {
+      const sub = dp[prevRow + j - 1] + (chO === activeKana.charCodeAt(j - 1) ? 0 : 1);
+      const del = dp[prevRow + j] + 1;
+      const ins = dp[row + j - 1] + 1;
+      dp[row + j] = sub <= del && sub <= ins ? sub : del <= ins ? del : ins;
+    }
+  }
+
+  //backtrace from (M, N) to (0, 0), recording the highest active index aligned to each orig boundary
+  const origToActive = new Int32Array(M + 1);
+  origToActive.fill(-1);
+  let i = M;
+  let j = N;
+  while (i > 0 || j > 0) {
+    if (origToActive[i] === -1) origToActive[i] = j;
+    if (i > 0 && j > 0) {
+      const matchCost = orig.charCodeAt(i - 1) === activeKana.charCodeAt(j - 1) ? 0 : 1;
+      if (dp[i * stride + j] === dp[(i - 1) * stride + j - 1] + matchCost) {
+        i--;
+        j--;
+        continue;
+      }
+    }
+    if (i > 0 && dp[i * stride + j] === dp[(i - 1) * stride + j] + 1) {
+      i--;
+    } else {
+      j--;
+    }
+  }
+  if (origToActive[0] === -1) origToActive[0] = 0;
+
+  return origGaps.map((g) => (origToActive[g] >= 0 ? origToActive[g] : g));
 }
 
 function restoreWordGaps(rawKana: string, activeKana: string, includePunctuation: boolean): string {

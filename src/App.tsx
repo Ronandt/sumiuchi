@@ -70,23 +70,9 @@ import {
   type PersonalBestsMap,
   type SessionPrefs,
 } from './utils/storage';
-import {
-  computeLevel,
-  loadProfileStats,
-  recordPartialCharsInProfile,
-  recordRunInProfile,
-  saveProfileStats,
-  type ProfileStats,
-} from './utils/profileStats';
-import {
-  getLinkedGoogleUser,
-  getTokenExpiresAt,
-  pushProfileIfSignedIn,
-  signInAndSyncProfile,
-  signOutGoogle,
-  SyncExpiredError,
-  type GoogleUserInfo,
-} from './utils/googleDriveSync';
+import { computeLevel } from './utils/profileStats';
+import { useProfileSync } from './utils/useProfileSync';
+import { useSessionTimer } from './utils/useSessionTimer';
 import {
   playKeyClick,
   playMistype,
@@ -105,8 +91,6 @@ function getModeLabel(mode: SessionMode, customCount = 0): string {
 }
 
 const WORDS_PER_LINE = 9;
-
-const KPM_SAMPLE_WARMUP_SEC = 3;
 
 function describeBook(book: SavedBook | null) {
   if (!book) return null;
@@ -301,71 +285,23 @@ export default function App() {
 
   const [counters, setCounters] = useState<SessionCounters>(EMPTY_COUNTERS);
   const [hasStarted, setHasStarted] = useState(false);
-  const [elapsedMs, setElapsedMs] = useState(0);
   const [runResult, setRunResult] = useState<RunResult | null>(null);
   const [lastSentenceSource, setLastSentenceSource] = useState<string | null>(null);
   const [isNewBest, setIsNewBest] = useState(false);
 
   const [history, setHistory] = useState<RunResult[]>(() => loadHistory());
   const [bests, setBests] = useState<PersonalBestsMap>(() => loadPersonalBests());
-  const [profileStats, setProfileStats] = useState<ProfileStats>(() => loadProfileStats());
-  const [googleUser, setGoogleUser] = useState<GoogleUserInfo | null>(() => getLinkedGoogleUser());
-  const [syncPaused, setSyncPaused] = useState(
-    () => getLinkedGoogleUser() !== null && getTokenExpiresAt() <= Date.now() + 30_000
-  );
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [tokenExpiresAt, setTokenExpiresAt] = useState(() => getTokenExpiresAt());
-  const profileStatsRef = useRef<ProfileStats>(profileStats);
-  profileStatsRef.current = profileStats;
-  const syncGenRef = useRef(0);
-  const syncInFlightRef = useRef(0);
-
-  //upload after a run; local stats are already saved, so failures flip the label to paused and surface non-expiry errors
-  const syncProfileInBackground = useCallback((nextProfile: ProfileStats) => {
-    if (getTokenExpiresAt() === 0) {
-      if (getLinkedGoogleUser()) setSyncPaused(true);
-      return;
-    }
-    const gen = syncGenRef.current;
-    syncInFlightRef.current += 1;
-    setSyncBusy(true);
-    pushProfileIfSignedIn(nextProfile)
-      .then((merged) => {
-        if (syncGenRef.current !== gen) return;
-        if (merged) {
-          profileStatsRef.current = merged;
-          saveProfileStats(merged);
-          setProfileStats(merged);
-          setSyncError(null);
-        } else {
-          setSyncPaused(true);
-        }
-      })
-      .catch((err) => {
-        if (syncGenRef.current !== gen) return;
-        setSyncPaused(true);
-        if (!(err instanceof SyncExpiredError)) {
-          setSyncError(err instanceof Error ? err.message : 'Google sync failed');
-        }
-      })
-      .finally(() => {
-        syncInFlightRef.current = Math.max(0, syncInFlightRef.current - 1);
-        if (syncInFlightRef.current === 0) setSyncBusy(false);
-      });
-  }, []);
-
-  //flip to paused the moment the hour-long token runs out, so "Synced" is never stale
-  useEffect(() => {
-    if (!tokenExpiresAt) return;
-    const ms = tokenExpiresAt - 30_000 - Date.now();
-    if (ms <= 0) {
-      setSyncPaused(true);
-      return;
-    }
-    const id = window.setTimeout(() => setSyncPaused(true), ms);
-    return () => window.clearTimeout(id);
-  }, [tokenExpiresAt]);
+  const {
+    profileStats,
+    googleUser,
+    syncPaused,
+    syncBusy,
+    syncError,
+    recordCompletedRun,
+    recordAbortedChars,
+    handleGoogleSync,
+    handleGoogleSignOut,
+  } = useProfileSync();
 
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -376,6 +312,7 @@ export default function App() {
   const [peekTrigger, setPeekTrigger] = useState(0);
   const [isFocusActive, setIsFocusActive] = useState(false);
   const [showOnboardingHint, setShowOnboardingHint] = useState<boolean>(() => !loadOnboarded());
+  const [isRetryQueue, setIsRetryQueue] = useState(false);
   const customModal = useExitTransition(showCustomModal);
   const historyModal = useExitTransition(showHistoryModal);
   const infoModal = useExitTransition(showInfoModal);
@@ -402,6 +339,22 @@ export default function App() {
   const queueIndexRef = useRef<number>(queueIndex);
   const finishedRef = useRef<boolean>(false);
   const finishedAtRef = useRef<number>(0);
+  const finishSessionRef = useRef<(c: SessionCounters, sec?: number) => void>(() => {});
+
+  const getCorrectKeystrokes = useCallback(() => countersRef.current.correctKeystrokes, []);
+  const handleTimeUp = useCallback((seconds: number) => {
+    finishSessionRef.current(countersRef.current, seconds);
+  }, []);
+  const { elapsedMs, setElapsedMs } = useSessionTimer({
+    active: hasStarted && !runResult,
+    mode,
+    startedAtRef,
+    finishedRef,
+    getCorrectKeystrokes,
+    kpmHistoryRef,
+    lastSampledSecRef,
+    onTimeUp: handleTimeUp,
+  });
 
   engineStateRef.current = engineState;
   queueRef.current = queue;
@@ -431,12 +384,12 @@ export default function App() {
 
 
   useEffect(() => {
-    if (isRetryQueueRef.current) return;
+    if (isRetryQueue || isRetryQueueRef.current) return;
     if (category === 'custom' || category === 'words' || category === 'beginner') return;
     let active = true;
 
     loadSentencesForCategory(category, customSentences).then((fullPool) => {
-      if (!active || fullPool.length === 0) return;
+      if (!active || isRetryQueueRef.current || fullPool.length === 0) return;
       const validBase = fullPool.filter(
         (s) => normalizeKana(s.kana, settings.includePunctuation).length > 0
       );
@@ -478,7 +431,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [category, customSentences, settings.includePunctuation, settings.mixCustomIntoAll]);
+  }, [category, customSentences, settings.includePunctuation, settings.mixCustomIntoAll, isRetryQueue]);
 
   const blurActiveElement = () => {
     if (document.activeElement instanceof HTMLElement) {
@@ -487,12 +440,12 @@ export default function App() {
   };
 
   const beginRun = useCallback(
-    (runQueue: SentenceItem[], includePunctuation: boolean, isRetryQueue: boolean) => {
+    (runQueue: SentenceItem[], includePunctuation: boolean, nextIsRetryQueue: boolean) => {
       const freshEngine = createEngineState(runQueue[0], includePunctuation);
 
       finishedRef.current = false;
       finishedAtRef.current = 0;
-      isRetryQueueRef.current = isRetryQueue;
+      isRetryQueueRef.current = nextIsRetryQueue;
       startedAtRef.current = null;
       kpmHistoryRef.current = [];
       typedSentencesRef.current = [];
@@ -504,6 +457,7 @@ export default function App() {
       queueIndexRef.current = 0;
       engineStateRef.current = freshEngine;
 
+      setIsRetryQueue(nextIsRetryQueue);
       setQueue(runQueue);
       setQueueIndex(0);
       setEngineState(freshEngine);
@@ -521,7 +475,7 @@ export default function App() {
       }
       blurActiveElement();
     },
-    []
+    [setElapsedMs]
   );
 
   const resetSession = useCallback(
@@ -535,14 +489,7 @@ export default function App() {
     ) => {
       //bank chars from aborted mid-run restarts without affecting run count/bests
       if (!finishedRef.current && countersRef.current.correctKeystrokes > 0) {
-        const nextProfile = recordPartialCharsInProfile(
-          profileStatsRef.current,
-          countersRef.current.correctKeystrokes
-        );
-        profileStatsRef.current = nextProfile;
-        saveProfileStats(nextProfile);
-        setProfileStats(nextProfile);
-        syncProfileInBackground(nextProfile);
+        recordAbortedChars(countersRef.current.correctKeystrokes);
       }
       nextMode = normalizeModeForCategory(nextCategory, nextMode);
       if (nextCategory === 'custom' && bookRef.current) {
@@ -581,6 +528,7 @@ export default function App() {
       settings.customOrder,
       customSentences,
       beginRun,
+      recordAbortedChars,
     ]
   );
 
@@ -670,11 +618,7 @@ export default function App() {
       setBests(saved.bests);
       setIsNewBest(saved.isNewBest);
 
-      const nextProfile = recordRunInProfile(profileStatsRef.current, result);
-      profileStatsRef.current = nextProfile;
-      saveProfileStats(nextProfile);
-      setProfileStats(nextProfile);
-      syncProfileInBackground(nextProfile);
+      recordCompletedRun(result);
 
       setLastSentenceSource(engineStateRef.current.sentence.source ?? null);
       setRunResult(result);
@@ -685,8 +629,9 @@ export default function App() {
         playSessionComplete();
       }
     },
-    [category, mode, settings.soundVolume]
+    [category, mode, customSentences.length, settings.soundVolume, recordCompletedRun]
   );
+  finishSessionRef.current = finishSession;
 
   const advanceSentence = useCallback(
     (incPunctuation: boolean) => {
@@ -729,31 +674,6 @@ export default function App() {
     advanceBookPosition(index, book.sentences.length);
     setSavedBookInfo(describeBook(book));
   }, []);
-
-  useEffect(() => {
-    if (!hasStarted || runResult) return;
-
-    const interval = window.setInterval(() => {
-      if (!startedAtRef.current || finishedRef.current) return;
-      const now = Date.now();
-      const elapsed = now - startedAtRef.current;
-      setElapsedMs(elapsed);
-
-      const elapsedSec = Math.floor(elapsed / 1000);
-      // skip the first few seconds or 3 keystrokes over 1s looks like 900 kpm on the chart
-      if (elapsedSec > lastSampledSecRef.current && elapsedSec >= KPM_SAMPLE_WARMUP_SEC) {
-        lastSampledSecRef.current = elapsedSec;
-        const currentKpm = Math.round((countersRef.current.correctKeystrokes / elapsedSec) * 60);
-        kpmHistoryRef.current.push(currentKpm);
-      }
-
-      if (mode.type === 'time' && elapsed >= mode.seconds * 1000) {
-        finishSession(countersRef.current, mode.seconds);
-      }
-    }, 150);
-
-    return () => window.clearInterval(interval);
-  }, [hasStarted, runResult, mode, finishSession]);
 
   useEffect(() => {
     if (!isFocusActive) return;
@@ -1108,9 +1028,11 @@ export default function App() {
         return;
       }
 
-      if (showDisplayPopover && e.key === 'Escape') {
-        e.preventDefault();
-        setShowDisplayPopover(false);
+      if (showDisplayPopover) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setShowDisplayPopover(false);
+        }
         return;
       }
 
@@ -1372,41 +1294,6 @@ export default function App() {
     setBests({});
   };
 
-  const handleGoogleSync = async () => {
-    const gen = syncGenRef.current;
-    syncInFlightRef.current += 1;
-    setSyncBusy(true);
-    setSyncError(null);
-    try {
-      const { user, merged } = await signInAndSyncProfile(profileStatsRef.current);
-      if (syncGenRef.current !== gen) return;
-      profileStatsRef.current = merged;
-      saveProfileStats(merged);
-      setProfileStats(merged);
-      setGoogleUser(user);
-      setSyncPaused(false);
-      setTokenExpiresAt(getTokenExpiresAt());
-    } catch (err) {
-      if (syncGenRef.current !== gen) return;
-      const msg = err instanceof Error ? err.message : 'Google sync failed';
-      if (msg !== 'cancelled') {
-        setSyncError(msg);
-      }
-    } finally {
-      syncInFlightRef.current = Math.max(0, syncInFlightRef.current - 1);
-      if (syncInFlightRef.current === 0) setSyncBusy(false);
-    }
-  };
-
-  const handleGoogleSignOut = () => {
-    syncGenRef.current += 1;
-    signOutGoogle();
-    setGoogleUser(null);
-    setSyncPaused(false);
-    setTokenExpiresAt(0);
-    setSyncError(null);
-  };
-
   const handleRetrySentences = useCallback(
     (sentencesToRetry: SentenceItem[]) => {
       const valid = sentencesToRetry
@@ -1611,7 +1498,7 @@ export default function App() {
             </svg>
             <span>GitHub</span>
           </a>
-          <a className="footer-link" href="/privacy.html">
+          <a className="footer-link" href={`${import.meta.env.BASE_URL}privacy.html`}>
             <svg className="footer-link-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M8 1.75 3 3.75v3.75c0 3.1 2.1 5.65 5 6.75 2.9-1.1 5-3.65 5-6.75V3.75L8 1.75Z" />
             </svg>

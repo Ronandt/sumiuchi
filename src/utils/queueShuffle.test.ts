@@ -92,4 +92,16 @@ describe('balancedShuffle', () => {
     const out = balancedShuffle(items, { preserveOrder: true });
     expect(out.map((x) => x.id)).toEqual(['1', '2', '3', '4']);
   });
+
+  it('never picks a zero-weight bucket over a positive-weight bucket when Math.random returns 0', () => {
+    const origRandom = Math.random;
+    Math.random = () => 0;
+    try {
+      const items = [makeItem('zero', 1), makeItem('pos', 2)];
+      const out = balancedShuffle(items, { levelWeights: { 1: 0, 2: 1 } });
+      expect(out[0].difficulty).toBe(2);
+    } finally {
+      Math.random = origRandom;
+    }
+  });
 });

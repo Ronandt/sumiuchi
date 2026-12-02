@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import type { PackCategory } from '../utils/packLoader';
 import { getUiCopy, type UiLanguage } from '../utils/i18n';
+import { getNextTabOnKeyDown, useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 interface InfoModalProps {
   language: UiLanguage;
@@ -13,7 +14,6 @@ interface InfoModalProps {
 
 const LEVELS: Array<0 | 1 | 2 | 3 | 4 | 5 | 6> = [0, 1, 2, 3, 4, 5, 6];
 const PACK_CATS: PackCategory[] = ['everyday', 'popular', 'literature', 'advanced', 'esoteric', 'long'];
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]';
 type InfoTab = 'levels' | 'controls';
 const TABS: InfoTab[] = ['levels', 'controls'];
 
@@ -37,46 +37,14 @@ export function InfoModal({
 
   //aria tabs: Left/Right/Home/End
   const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const i = TABS.indexOf(tab);
-    let next: InfoTab | null = null;
-    if (e.key === 'ArrowRight') next = TABS[(i + 1) % TABS.length];
-    else if (e.key === 'ArrowLeft') next = TABS[(i - 1 + TABS.length) % TABS.length];
-    else if (e.key === 'Home') next = TABS[0];
-    else if (e.key === 'End') next = TABS[TABS.length - 1];
+    const next = getNextTabOnKeyDown(e.key, TABS, tab);
     if (!next) return;
     e.preventDefault();
     selectTab(next);
     tabRefs.current[next]?.focus();
   };
 
-  //focus scrollable body on open; only restore focus for keyboard users so mouse users don't get stuck with a focused button
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const restoreTo = opener?.matches(':focus-visible') ? opener : null;
-    bodyRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (restoreTo && document.contains(restoreTo)) restoreTo.focus();
-    };
-  }, []);
-
-  //keep Tab cycling inside the modal
-  const trapTab = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Tab' || !cardRef.current) return;
-    const items = Array.from(cardRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-      (el) => el.tabIndex >= 0,
-    );
-    if (items.length === 0) return;
-    const first = items[0];
-    const last = items[items.length - 1];
-    const active = document.activeElement;
-    if (e.shiftKey && (active === first || active === bodyRef.current)) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && active === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+  const trapTab = useModalFocusTrap(cardRef, bodyRef);
 
   return (
     <div

@@ -121,8 +121,10 @@ export function toSentenceItem(book: SavedBook, index: number): SentenceItem {
 
 export function bookIndexFromId(id: string): number | null {
   if (!id.startsWith(ID_PREFIX)) return null;
-  const n = Number(id.slice(ID_PREFIX.length));
-  return Number.isInteger(n) ? n : null;
+  const raw = id.slice(ID_PREFIX.length);
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
 // sequential picks up from saved position (wrapping at the end) and shuffled draws fresh

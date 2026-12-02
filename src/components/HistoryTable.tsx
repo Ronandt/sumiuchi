@@ -131,6 +131,17 @@ export function HistoryRunRow({
       <tr
         className={canExpand ? `history-row-expandable ${isOpen ? 'is-expanded' : ''}` : undefined}
         onClick={canExpand ? onToggle : undefined}
+        onKeyDown={
+          canExpand
+            ? (e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                if ((e.target as HTMLElement | null)?.closest('button, a')) return;
+                e.preventDefault();
+                onToggle();
+              }
+            : undefined
+        }
+        tabIndex={canExpand ? 0 : undefined}
         title={canExpand ? t.historyExpandHint : undefined}
         aria-expanded={canExpand ? isOpen : undefined}
         data-history-row={item.id}

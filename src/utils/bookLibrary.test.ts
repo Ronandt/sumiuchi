@@ -112,8 +112,11 @@ describe('bookLibrary', () => {
     expect(loadBook()!.position).toBe(0);
   });
 
-  it('ignores non-book sentence ids', () => {
+  it('ignores non-book, empty, and negative sentence ids', () => {
     expect(bookIndexFromId('bg-01')).toBeNull();
+    expect(bookIndexFromId('book-')).toBeNull();
+    expect(bookIndexFromId('book--1')).toBeNull();
+    expect(bookIndexFromId('book-0')).toBe(0);
     expect(bookIndexFromId('book-12')).toBe(12);
   });
 });

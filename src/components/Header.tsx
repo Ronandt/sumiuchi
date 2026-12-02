@@ -534,6 +534,24 @@ export function Header({
             className="text-nav-row text-nav-types"
             role="tablist"
             aria-label={t.navContentTypeAria}
+            onKeyDown={(e) => {
+              const idx = CONTENT_TYPES.indexOf(contentType);
+              let next: ContentType | null = null;
+              if (e.key === 'ArrowRight') next = CONTENT_TYPES[(idx + 1) % CONTENT_TYPES.length];
+              else if (e.key === 'ArrowLeft')
+                next = CONTENT_TYPES[(idx - 1 + CONTENT_TYPES.length) % CONTENT_TYPES.length];
+              else if (e.key === 'Home') next = CONTENT_TYPES[0];
+              else if (e.key === 'End') next = CONTENT_TYPES[CONTENT_TYPES.length - 1];
+              if (!next) return;
+              e.preventDefault();
+              if (next === 'sentences') onSelectCategory(lastSentenceCategory);
+              else if (next === 'custom' && !hasCustomSentences) onOpenCustomModal();
+              else onSelectCategory(next);
+              const nextBtn = e.currentTarget.querySelector<HTMLButtonElement>(
+                `button[data-content-type="${next}"]`
+              );
+              nextBtn?.focus();
+            }}
           >
             {CONTENT_TYPES.map((type) => {
               const isActive = contentType === type;
@@ -552,6 +570,7 @@ export function Header({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
+                    tabIndex={isActive ? 0 : -1}
                     className={`text-link ${isActive ? 'active' : ''}`}
                     onClick={onClick}
                     title={type === 'sentences' ? undefined : t.categoryDescriptions[type]}
@@ -581,6 +600,7 @@ export function Header({
                   <button
                     key={catId}
                     type="button"
+                    aria-pressed={category === catId}
                     className={`text-link ${category === catId ? 'active' : ''}`}
                     onClick={() => onSelectCategory(catId)}
                     title={t.categoryDescriptions[catId]}
@@ -600,6 +620,7 @@ export function Header({
                   <button
                     key={`lv-${lvl}`}
                     type="button"
+                    aria-pressed={settings.wordLevel === lvl}
                     className={`text-link ${settings.wordLevel === lvl ? 'active' : ''}`}
                     onClick={() => onUpdateSettings({ wordLevel: lvl })}
                     data-word-level={lvl}
@@ -613,6 +634,7 @@ export function Header({
                 <>
                   <button
                     type="button"
+                    aria-pressed={settings.customOrder === 'sequential'}
                     className={`text-link ${settings.customOrder === 'sequential' ? 'active' : ''}`}
                     onClick={() => onSelectCustomOrder('sequential')}
                     data-custom-order="sequential"
@@ -621,6 +643,7 @@ export function Header({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={settings.customOrder === 'shuffled'}
                     className={`text-link ${settings.customOrder === 'shuffled' ? 'active' : ''}`}
                     onClick={() => onSelectCustomOrder('shuffled')}
                     data-custom-order="shuffled"
@@ -654,6 +677,7 @@ export function Header({
               <>
                 <button
                   type="button"
+                  aria-pressed={mode.type === 'all'}
                   className={`text-link ${mode.type === 'all' ? 'active' : ''}`}
                   onClick={() => onSelectMode({ type: 'all' })}
                   data-mode-all="true"
@@ -672,6 +696,7 @@ export function Header({
                 <button
                   key={`t-${sec}`}
                   type="button"
+                  aria-pressed={active}
                   className={`text-link nav-mono ${active ? 'active' : ''}`}
                   onClick={() => onSelectMode({ type: 'time', seconds: sec })}
                 >
@@ -693,6 +718,7 @@ export function Header({
                       <button
                         key={`w-${cnt}`}
                         type="button"
+                        aria-pressed={active}
                         className={`text-link ${active ? 'active' : ''}`}
                         onClick={() => onSelectMode({ type: 'words', count: cnt })}
                       >
@@ -707,6 +733,7 @@ export function Header({
                     <button
                       key={`s-${cnt}`}
                       type="button"
+                      aria-pressed={active}
                       className={`text-link ${active ? 'active' : ''}`}
                       onClick={() => onSelectMode({ type: 'sentences', count: cnt })}
                     >
@@ -723,6 +750,7 @@ export function Header({
   
             <button
               type="button"
+              aria-pressed={mode.type === 'endless'}
               className={`text-link ${mode.type === 'endless' ? 'active' : ''}`}
               onClick={() => onSelectMode({ type: 'endless' })}
             >

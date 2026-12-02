@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { RunResult } from '../types';
 import { getUiCopy, type UiLanguage } from '../utils/i18n';
 import { renderShareCard } from '../utils/shareCard';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 interface ShareCardModalProps {
   result: RunResult;
@@ -28,6 +29,7 @@ export function ShareCardModal({
 }: ShareCardModalProps) {
   const t = getUiCopy(language);
   const cardRef = useRef<HTMLDivElement>(null);
+  const trapTab = useModalFocusTrap(cardRef);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [done, setDone] = useState<Done>(null);
@@ -59,9 +61,6 @@ export function ShareCardModal({
   }, [result, language, categoryLabel, modeLabel, isNewBest, excerpt]);
 
   useEffect(() => {
-    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    cardRef.current?.focus({ preventScroll: true });
-
     const onWindowKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -69,10 +68,19 @@ export function ShareCardModal({
         onClose();
         return;
       }
-      //block global App shortcuts (Tab/Enter/R) while share modal is open
-      if (e.key === 'Tab' || e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
+      if (e.key === 'Tab') {
         const target = e.target as Node | null;
-        if (e.key !== 'Tab' && !(target && cardRef.current?.contains(target) && (target as HTMLElement).tagName === 'BUTTON')) {
+        if (!target || !cardRef.current?.contains(target)) {
+          e.preventDefault();
+          e.stopPropagation();
+          cardRef.current?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      //block global App shortcuts (Enter/R) while share modal is open
+      if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
+        const target = e.target as Node | null;
+        if (!(target && cardRef.current?.contains(target) && (target as HTMLElement).tagName === 'BUTTON')) {
           e.preventDefault();
         }
         e.stopPropagation();
@@ -82,7 +90,6 @@ export function ShareCardModal({
     window.addEventListener('keydown', onWindowKeyDown, true);
     return () => {
       window.removeEventListener('keydown', onWindowKeyDown, true);
-      prevFocused?.focus?.({ preventScroll: true });
     };
   }, [onClose]);
 
@@ -133,8 +140,9 @@ export function ShareCardModal({
     a.click();
   };
 
-  //keep Enter/R from reaching the results shortcuts underneath
+  //keep Tab trapped and prevent Enter/R from reaching results shortcuts underneath
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    trapTab(e);
     e.stopPropagation();
     if (e.key === 'Escape') onClose();
   };

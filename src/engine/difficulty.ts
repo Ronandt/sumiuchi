@@ -44,8 +44,8 @@ const JIS_LEVEL1_KANJI: ReadonlySet<string> = new Set(
   '蕨椀湾碗腕'
 );
 
-//same kanji range the extractor counts (CJK uni ideographs + 々)
-const KANJI_RE = /[\u4e00-\u9fff々]/;
+//same kanji range as kanjiLevel/textAlignment (CJK unified + Ext A/B + compatibility + 々)
+const KANJI_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{2a6df}々]/u;
 const KATAKANA_RE = /[\u30a1-\u30f6\u30fc]/;
 
 //traditional print variants (jis2004) (also referenced by extract-corpus.py)

@@ -356,7 +356,16 @@ export function signOutGoogle(): void {
   } catch {
     //ignore
   }
-  if (token && window.google?.accounts?.oauth2) {
-    window.google.accounts.oauth2.revoke(token);
+  if (token) {
+    if (window.google?.accounts?.oauth2) {
+      window.google.accounts.oauth2.revoke(token);
+    } else if (typeof fetch !== 'undefined') {
+      fetch('https://oauth2.googleapis.com/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token }),
+        keepalive: true,
+      }).catch(() => {});
+    }
   }
 }

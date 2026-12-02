@@ -182,10 +182,13 @@ function drawSparkline(ctx: CanvasRenderingContext2D, p: Palette, data: number[]
 //trim to width keeping the closing bracket
 function fitText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
   if (ctx.measureText(text).width <= maxW) return text;
-  const close = text.endsWith('」') ? '」' : '';
-  let body = close ? text.slice(0, -1) : text;
-  while (body.length > 1 && ctx.measureText(body + '…' + close).width > maxW) body = body.slice(0, -1);
-  return body + '…' + close;
+  const chars = Array.from(text);
+  const close = chars[chars.length - 1] === '」' ? '」' : '';
+  const body = close ? chars.slice(0, -1) : chars;
+  while (body.length > 1 && ctx.measureText(body.join('') + '…' + close).width > maxW) {
+    body.pop();
+  }
+  return body.join('') + '…' + close;
 }
 
 function formatDate(ts: number): string {
