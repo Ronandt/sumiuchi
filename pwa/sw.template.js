@@ -1,6 +1,6 @@
 /*generated into dist/sw.js at build time by sumiuchi-pwa in vite.config.ts (unused in dev).
-   - install caches the app shell and sentence packs for offline use
-   - navigations try network first, falling back to cached index.html
+   - install caches the app shell (must succeed) and sentence packs (best-effort) for offline use
+   - navigations try network first, falling back to cached index.html for any path
    - same-origin assets are cache-first (the 17mb kuromoji dict is cached lazily on first epub import)
    - google fonts use stale-while-revalidate
    - activate wipes old sumiuchi-core-* caches*/
@@ -12,11 +12,19 @@ const CORE_CACHE = `sumiuchi-core-${VERSION}`;
 const RUNTIME_CACHE = 'sumiuchi-runtime-v2';
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
+//shell must cache fully- packs are best-effort so one missing mid-deploy doesn't block the update (cacheFirst picks them up later)
+const isPack = (path) => path.includes('packs/');
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CORE_CACHE)
-      .then((cache) => cache.addAll(PRECACHE))
+      .then((cache) =>
+        Promise.all([
+          cache.addAll(PRECACHE.filter((p) => !isPack(p))),
+          Promise.allSettled(PRECACHE.filter(isPack).map((p) => cache.add(p))),
+        ])
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -51,7 +59,12 @@ async function networkFirstPage(request) {
     }
     return response;
   } catch {
-    return (await caches.match(isAppEntry ? './index.html' : request)) || Response.error();
+    //offline: any path falls back to the app shell (missing paths now 404 instead of serving index.html)
+    return (
+      (!isAppEntry && (await caches.match(request))) ||
+      (await caches.match('./index.html')) ||
+      Response.error()
+    );
   }
 }
 

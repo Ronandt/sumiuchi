@@ -4,6 +4,42 @@
 /kuromoji-dict/*
   Content-Type: application/octet-stream
   ! Content-Encoding
+
+#long cache only on the real files: cloudflare forces no-store on 404s, other hosts may not
+/kuromoji-dict/base.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/cc.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/check.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/tid.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/tid_map.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/tid_pos.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/unk.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/unk_char.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/unk_compat.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/unk_invoke.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/unk_map.dat.gz
+  Cache-Control: public, max-age=31536000, immutable
+
+/kuromoji-dict/unk_pos.dat.gz
   Cache-Control: public, max-age=31536000, immutable
 
 #service worker must always re-check so new deploys reach installed apps
