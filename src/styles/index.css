@@ -1558,19 +1558,20 @@ button:focus-visible {
   padding: 12px 0;
   animation: fadeIn 0.22s ease;
   --results-cols: repeat(5, minmax(0, 1fr));
+  --results-strip-cols: repeat(6, minmax(0, 1fr));
   --results-col-gap: 20px;
 }
 
 @media (max-width: 780px) {
   .results-container {
     --results-cols: repeat(auto-fit, minmax(130px, 1fr));
+    --results-strip-cols: repeat(auto-fit, minmax(130px, 1fr));
     gap: 20px;
   }
 
   /*surface New run / Retry right under the headline stats so mobile users never have to scroll to continue*/
   .results-strip {
     order: 1;
-    grid-template-columns: var(--results-cols);
   }
   .results-actions {
     order: 2;
@@ -1588,7 +1589,7 @@ button:focus-visible {
 
 .results-strip {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: var(--results-strip-cols);
   gap: 20px var(--results-col-gap);
   padding-bottom: 22px;
   border-bottom: 1px solid var(--border);
@@ -2300,14 +2301,16 @@ button:focus-visible {
 .profile-reveals-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 12px;
-  margin-bottom: 12px;
 }
 
 .profile-reveals-copy-status {
   color: var(--text-muted);
   font-size: 0.76rem;
+}
+
+.history-table .muted {
+  color: var(--text-muted);
 }
 
 
@@ -2428,107 +2431,106 @@ button:focus-visible {
   border-bottom: 1px solid var(--border);
 }
 
+/*quiet indented list under the row, aligned under the disclosure triangle*/
 .history-drawer {
-  margin: 4px 0 8px;
-  padding: 10px 14px 12px 16px;
-  background: var(--bg);
-  border-left: 2px solid var(--accent);
-  border-radius: 0 8px 8px 0;
+  margin: 0 0 14px 12px;
+  padding: 2px 0 0 16px;
+  border-left: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .history-drawer-top {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  padding: 6px 0 2px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
 }
 
 .history-sentence-list {
   display: flex;
   flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .history-sentence-item {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
+  gap: 20px;
+  padding: 10px 0;
 }
 
-.history-sentence-item:last-child {
-  border-bottom: none;
+.history-sentence-item + .history-sentence-item {
+  border-top: 1px solid var(--border);
 }
 
-.history-sentence-info {
+.history-sentence-main {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  gap: 3px;
 }
 
 .history-sentence-text {
-  font-size: 0.84rem;
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.6;
   color: var(--text-primary);
-  line-height: 1.5;
-  word-break: break-all;
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
 }
 
 .history-sentence-source {
+  margin: 0;
   font-size: 0.72rem;
   color: var(--text-muted);
 }
 
+/*revealed words as ruby so the reading sits where it was peeked*/
 .history-reveal-list {
+  margin: 8px 0 0;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-top: 6px;
-}
-.history-reveal-heading {
-  font-family: var(--font-mono);
-  font-size: 0.66rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-.history-reveal-row {
-  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
-  font-size: 0.76rem;
+  gap: 4px 18px;
+  line-height: 2.1;
 }
 
-.history-reveal-vocab {
-  color: var(--text-primary);
-}
-
-.history-reveal-reading {
-  font-family: var(--font-mono);
+.history-reveal-label {
+  font-size: 0.72rem;
   color: var(--text-muted);
 }
 
+.history-reveal {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  ruby-position: over;
+  ruby-align: center;
+}
+
+.history-reveal rt {
+  font-size: 0.6rem;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
 
 .history-retry-btn {
   flex-shrink: 0;
-  font-size: 0.74rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  padding: 3px 9px;
-  border-radius: 5px;
-  border: 1px solid var(--border-strong);
-  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  padding: 2px 0;
+  transition: color 0.12s ease;
 }
 
 .history-retry-btn:hover {
   color: var(--text-primary);
-  border-color: var(--text-secondary);
-  background: var(--bg-subtle);
 }
 
 

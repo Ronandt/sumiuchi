@@ -10,8 +10,18 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     date: '2026-12-02',
     items: {
-      en: ['Fixed more readings in the corpus.', 'Better offline support.'],
-      ja: ['収録文の読みをさらに修正。', 'オフライン対応を改善。'],
+      en: [
+        'Added reading reveal tracking in results, run history, share cards, and Profile, with TSV copy and download for SRS.',
+        'Increased local run history cap from 20 to 100 runs.',
+        'Fixed more readings in the corpus.',
+        'Better offline support.',
+      ],
+      ja: [
+        '読み表示の履歴を結果画面・共有カード・プロフィールに追加し、SRS向けにTSVコピー・保存できるように。',
+        'ローカル履歴の保存上限を20件から100件に拡大。',
+        '収録文の読みをさらに修正。',
+        'オフライン対応を改善。',
+      ],
     },
   },
   {
@@ -19,18 +29,12 @@ export const CHANGELOG: ChangelogEntry[] = [
     items: {
       en: [
         'Added sharing: post your result as an image card.',
-        'Added reveal history beneath run lines and a deduplicated, frequency-sorted Reveals tab in Profile.',
-        'Added reveal counts to the recap, share cards, and run history.',
-        'Added an SRS-friendly TSV export for Reveals.',
         'Improved the typing engine.',
         'Updated the corpus, new sentences, and fixed readings.',
         'Minor bug fixes.',
       ],
       ja: [
         '結果を画像カードで共有できるように。',
-        '各ランの文ごとに読みを表示した語を記録し、プロフィールに出現回数順の「Reveals」タブを追加。',
-        '結果画面・共有カード・履歴にRevealsの回数を追加。',
-        'Revealsから単語と読みをSRS向けのTSV形式でコピーできるように。',
         'タイピングエンジンを改善。',
         '収録文を更新し、読みを修正。',
         '不具合を修正。',

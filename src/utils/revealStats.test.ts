@@ -31,7 +31,7 @@ const reveal = (vocab: string, furigana: string, difficulty?: WordReveal['diffic
 });
 
 describe('getRevealCounts', () => {
-  it('counts each revealed vocabulary once and sorts by frequency', () => {
+  it('groups by vocabulary + reading and sorts by frequency', () => {
     const history = [
       run('2', [
         reveal('日本', 'にほん', 2),
@@ -46,8 +46,9 @@ describe('getRevealCounts', () => {
     ];
 
     expect(getRevealCounts(history)).toEqual([
-      { vocab: '日本', furigana: 'にほん', count: 3, level: 1 },
+      { vocab: '日本', furigana: 'にほん', count: 2, level: 2 },
       { vocab: '猫', furigana: 'ねこ', count: 2, level: 0 },
+      { vocab: '日本', furigana: 'にっぽん', count: 1, level: 1 },
       { vocab: '学校', furigana: 'がっこう', count: 1, level: 2 },
     ]);
   });

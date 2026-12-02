@@ -44,27 +44,53 @@ const SANS = "'Noto Sans JP', 'Hiragino Kaku Gothic ProN', sans-serif";
 const SERIF = "'Noto Serif JP', 'Hiragino Mincho ProN', serif";
 const MONO = "'JetBrains Mono', ui-monospace, monospace";
 
-//google fonts ships jp in unicode-range slices, so ask for the exact glyphs we're about to draw
-async function ensureFonts(sample: string): Promise<void> {
+//google fonts ships jp in unicode-range slices, so ask each weight only for the glyphs it draws
+async function ensureFonts(opts: CardOptions): Promise<void> {
   if (!document.fonts) return;
-  const text = `墨打0123456789KPM正確率最大連続日常「」…${sample}`;
-  await Promise.all(
-    [`600 200px ${SANS}`, `500 40px ${SANS}`, `600 30px ${SERIF}`, `500 30px ${SERIF}`, `500 20px ${MONO}`].map((f) =>
-      document.fonts.load(f, text).catch(() => undefined),
+  const loads: Array<Promise<unknown>> = [
+    document.fonts.load(`600 200px ${SANS}`, '0123456789'),
+    document.fonts.load(
+      `500 40px ${SANS}`,
+      `0123456789%正確率最大連続読み表示AccuracyWPMMaxstreakReveals·${opts.categoryLabel}${opts.modeLabel}`,
     ),
-  );
+    document.fonts.load(`600 30px ${SERIF}`, '墨打'),
+    document.fonts.load(`500 20px ${MONO}`, '0123456789SumiuchiKPMNEWBEST.-'),
+  ];
+  if (opts.excerpt) {
+    loads.push(document.fonts.load(`500 30px ${SERIF}`, `「」…${opts.excerpt}`));
+  }
+  const timeout = new Promise<void>((resolve) => window.setTimeout(resolve, 1500));
+  await Promise.race([Promise.all(loads.map((p) => p.catch(() => undefined))), timeout]);
 }
 
-//faint paper grain so it doesn't look like a sc
+const grainTileCache: Partial<Record<'light' | 'dark', HTMLCanvasElement>> = {};
+
+//faint tiled paper grain (cached once per theme)
 function drawGrain(ctx: CanvasRenderingContext2D, p: Palette) {
-  let seed = 7;
-  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  ctx.save();
-  ctx.fillStyle = p.isLight ? 'rgba(60,45,20,1)' : 'rgba(255,250,240,1)';
-  for (let i = 0; i < 9000; i++) {
-    ctx.globalAlpha = rand() * (p.isLight ? 0.05 : 0.035);
-    ctx.fillRect(rand() * W, rand() * H, 1.2, 1.2);
+  const key = p.isLight ? 'light' : 'dark';
+  let tile = grainTileCache[key];
+  if (!tile) {
+    const size = 256;
+    tile = document.createElement('canvas');
+    tile.width = size;
+    tile.height = size;
+    const tctx = tile.getContext('2d');
+    if (tctx) {
+      let seed = 7;
+      const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      tctx.fillStyle = p.isLight ? 'rgba(60,45,20,1)' : 'rgba(255,250,240,1)';
+      for (let i = 0; i < 800; i++) {
+        tctx.globalAlpha = rand() * (p.isLight ? 0.05 : 0.035);
+        tctx.fillRect(rand() * size, rand() * size, 1.2, 1.2);
+      }
+    }
+    grainTileCache[key] = tile;
   }
+  const pattern = ctx.createPattern(tile, 'repeat');
+  if (!pattern) return;
+  ctx.save();
+  ctx.fillStyle = pattern;
+  ctx.fillRect(0, 0, W, H);
   ctx.restore();
 }
 
@@ -169,7 +195,7 @@ function formatDate(ts: number): string {
 }
 
 export async function renderShareCard(result: RunResult, opts: CardOptions): Promise<Blob> {
-  await ensureFonts(`${opts.excerpt ?? ""}${opts.categoryLabel}${opts.modeLabel}`);
+  await ensureFonts(opts);
   const p = readPalette();
   const ja = opts.language === 'ja';
 
@@ -214,21 +240,21 @@ export async function renderShareCard(result: RunResult, opts: CardOptions): Pro
     [ja ? '正確率' : 'Accuracy', `${result.accuracy}%`],
     ['WPM', String(result.wpm)],
     [ja ? '最大連続' : 'Max streak', String(result.maxStreak)],
-    ['Reveals', String(result.reveals?.length ?? 0)],
+    [ja ? '読み表示' : 'Reveals', String(result.reveals?.length ?? 0)],
   ];
   stats.forEach(([label, value], i) => {
-    const y = 214 + i * 58;
+    const y = 192 + i * 46;
     ctx.fillStyle = p.muted;
-    ctx.font = `500 19px ${SANS}`;
+    ctx.font = `500 17px ${SANS}`;
     ctx.fillText(label, colX, y);
     ctx.fillStyle = p.text;
-    ctx.font = `500 34px ${SANS}`;
+    ctx.font = `500 28px ${SANS}`;
     ctx.textAlign = 'right';
     ctx.fillText(value, W - PAD, y + 2);
     ctx.textAlign = 'left';
     if (i < stats.length - 1) {
       ctx.fillStyle = p.border;
-      ctx.fillRect(colX, y + 22, W - PAD - colX, 1);
+      ctx.fillRect(colX, y + 15, W - PAD - colX, 1);
     }
   });
 

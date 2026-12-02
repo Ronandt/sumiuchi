@@ -8,7 +8,7 @@ const CUSTOM_TEXT_KEY = 'sumiuchi_custom_text_v1';
 const ONBOARDED_KEY = 'sumiuchi_onboarded_v1';
 const SESSION_KEY = 'sumiuchi_session_v1';
 
-const MAX_HISTORY = 20;
+const MAX_HISTORY = 100;
 
 export interface PersonalBest {
   kpm: number;
@@ -150,13 +150,39 @@ export function getBestKey(category: string, modeLabel: string): string {
   return `${category}:${modeLabel}`;
 }
 
+//strip bulky sentence lists from older runs or trim tail if localStorage is near quota
+function persistHistory(history: RunResult[]): RunResult[] {
+  const trySave = (list: RunResult[]): boolean => {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (trySave(history)) return history;
+
+  //first drop sentence lists from older runs (reveals keep their own difficulty)
+  const slimOld = history.map((run, i) => (i < 10 ? run : { ...run, sentences: undefined }));
+  if (trySave(slimOld)) return slimOld;
+
+  //next drop all sentence lists, then halve from the oldest end until it fits
+  let trimmed = history.map((run) => ({ ...run, sentences: undefined }));
+  while (trimmed.length > 0) {
+    if (trySave(trimmed)) return trimmed;
+    trimmed = trimmed.slice(0, Math.floor(trimmed.length / 2));
+  }
+  return history;
+}
+
 export function saveRunResult(result: RunResult): {
   history: RunResult[];
   bests: PersonalBestsMap;
   isNewBest: boolean;
 } {
   const existingHistory = loadHistory();
-  const history = [result, ...existingHistory].slice(0, MAX_HISTORY);
+  let history = [result, ...existingHistory].slice(0, MAX_HISTORY);
 
   const bests = loadPersonalBests();
   const key = getBestKey(result.category, result.modeLabel);
@@ -185,11 +211,12 @@ export function saveRunResult(result: RunResult): {
   }
 
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
     localStorage.setItem(BESTS_KEY, JSON.stringify(bests));
   } catch {
     // ignore storage errors
   }
+
+  history = persistHistory(history);
 
   return { history, bests, isNewBest };
 }

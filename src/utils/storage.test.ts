@@ -81,4 +81,26 @@ describe('new best', () => {
     expect(saveRunResult(run(230)).isNewBest).toBe(true);
     expect(loadPersonalBests()['everyday:30s'].kpm).toBe(230);
   });
+
+  it('still saves personal bests and trims history when localStorage hits quota', () => {
+    const bigSentence = { id: 's1', category: 'everyday' as const, text: 'x'.repeat(400), kana: 'x'.repeat(400), difficulty: 1 as const };
+    const existing = Array.from({ length: 15 }, (_, i) => ({ ...run(100 + i), id: `old-${i}`, sentences: [bigSentence] }));
+    store.set('sumiuchi_history_v1', JSON.stringify(existing));
+
+    const origSetItem = localStorage.setItem;
+    localStorage.setItem = (k: string, v: string) => {
+      if (k === 'sumiuchi_history_v1' && v.length > 4000) {
+        throw new Error('QuotaExceededError');
+      }
+      origSetItem(k, v);
+    };
+    try {
+      const saved = saveRunResult({ ...run(350), id: 'new-best', sentences: [bigSentence] });
+      expect(loadPersonalBests()['everyday:30s'].kpm).toBe(350);
+      expect(saved.history[0].id).toBe('new-best');
+      expect(loadHistory()[0].id).toBe('new-best');
+    } finally {
+      localStorage.setItem = origSetItem;
+    }
+  });
 });
