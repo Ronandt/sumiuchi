@@ -230,20 +230,24 @@ export function sessionSentences(book: SavedBook, random: () => number = Math.ra
   return Array.from({ length: count }, (_, k) => toSentenceItem(book, (start + k) % total));
 }
 
-export function advanceBookPosition(index: number, total: number): void {
+//wraps out-of-range positions into the book, like sessionSentences does
+export function setBookPosition(position: number, total: number): number {
+  const size = Math.max(1, Math.floor(total));
+  const pos = ((Math.floor(position) % size) + size) % size;
   try {
-    localStorage.setItem(POSITION_KEY, String((index + 1) % Math.max(1, total)));
+    localStorage.setItem(POSITION_KEY, String(pos));
   } catch {
     // ignore storage errors
   }
+  return pos;
+}
+
+export function advanceBookPosition(index: number, total: number): void {
+  setBookPosition(index + 1, total);
 }
 
 export function resetBookPosition(): void {
-  try {
-    localStorage.setItem(POSITION_KEY, '0');
-  } catch {
-    // ignore
-  }
+  setBookPosition(0, 1);
 }
 
 export async function updateBookSettings(

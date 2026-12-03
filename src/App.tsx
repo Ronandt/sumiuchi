@@ -8,7 +8,7 @@ import {
   getSavedCustomSourceHint,
   loadBook,
   loadBookWithStatus,
-  resetBookPosition,
+  setBookPosition,
   saveBook,
   saveCustomSource,
   sessionSentences,
@@ -312,6 +312,7 @@ export default function App() {
   const [bests, setBests] = useState<PersonalBestsMap>(() => loadPersonalBests());
   const {
     profileStats,
+    lastXpGain,
     googleUser,
     syncPaused,
     syncBusy,
@@ -1394,16 +1395,15 @@ export default function App() {
   };
 
   const handleContinueBook = async (
-    fromStart: boolean,
+    startAt: number | null,
     drawSettings?: { order: SavedBook['order']; perSession: number }
   ) => {
     const mutation = ++bookMutationRef.current;
     clearBookHydration();
     let book = bookRef.current ?? savedBookRef.current ?? (await loadBook());
     if (!book || bookMutationRef.current !== mutation) return;
-    if (fromStart) {
-      book = { ...book, position: 0 };
-      resetBookPosition();
+    if (startAt !== null) {
+      book = { ...book, position: setBookPosition(startAt, book.sentences.length) };
     }
     if (drawSettings) {
       const prevBook = book;
@@ -1532,13 +1532,10 @@ export default function App() {
         profileLevel={
           profileStats.totalChars > 0 ? computeLevel(profileStats.totalChars).level : null
         }
+        xpGain={lastXpGain}
         hasCustomSentences={customSentences.length > 0 || bookHydrationPending}
         customLineCount={customSentences.length}
-        savedBookLabel={
-          savedBookInfo && bookRef.current
-            ? `『${savedBookInfo.title}』 ${savedBookInfo.position}/${savedBookInfo.total}`
-            : null
-        }
+        savedBook={savedBookInfo && bookRef.current ? savedBookInfo : null}
         lastSentenceCategory={lastSentenceCategory}
         onSetDisplayOpen={setShowDisplayPopover}
         onSelectCategory={handleSelectCategory}
@@ -1683,6 +1680,7 @@ export default function App() {
           onApply={handleApplyCustomText}
           onApplyBook={handleApplyBook}
           onContinueBook={handleContinueBook}
+          getBookSentence={(i) => (bookRef.current ?? savedBookRef.current)?.sentences[i]?.t ?? null}
           onDeleteBook={handleDeleteBook}
           onClose={() => setShowCustomModal(false)}
         />

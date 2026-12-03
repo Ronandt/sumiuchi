@@ -14,6 +14,13 @@ export interface ProfileStats {
   updatedAt: number;
 }
 
+//xp is correct keystrokes, so a run's gain is its totalChars delta
+export interface XpGain {
+  runId: string;
+  fromChars: number;
+  toChars: number;
+}
+
 export interface LevelProgress {
   level: number;
   currentFloor: number;

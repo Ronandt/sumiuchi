@@ -46,3 +46,7 @@ Simulates every sentence in `public/packs/*.json` through `normalizeKana`, `alig
 
 ## Optional Features
 `VITE_GOOGLE_CLIENT_ID` vars are documented in `.env.example`
+
+## Credits
+- Imported-text readings use [kuromoji.js](https://github.com/takuyaa/kuromoji.js) (IPADIC), corrected by `src/data/readingOverrides.json`.
+- `readingOverrides.json` is derived from [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html) by the [Electronic Dictionary Research and Development Group](https://www.edrdg.org/), used under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Rebuild it with `npx vite-node scripts/build-reading-overrides.ts -- path/to/JMdict_e.gz`.

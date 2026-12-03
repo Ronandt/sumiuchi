@@ -6,6 +6,7 @@ import {
   recordRunInProfile,
   saveProfileStats,
   type ProfileStats,
+  type XpGain,
 } from './profileStats';
 import {
   getLinkedGoogleUser,
@@ -27,6 +28,7 @@ export function useProfileSync() {
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [tokenExpiresAt, setTokenExpiresAt] = useState(() => getTokenExpiresAt());
+  const [lastXpGain, setLastXpGain] = useState<XpGain | null>(null);
 
   const profileStatsRef = useRef<ProfileStats>(profileStats);
   profileStatsRef.current = profileStats;
@@ -81,7 +83,9 @@ export function useProfileSync() {
 
   const recordCompletedRun = useCallback(
     (result: RunResult) => {
+      const prevChars = profileStatsRef.current.totalChars;
       const nextProfile = recordRunInProfile(profileStatsRef.current, result);
+      setLastXpGain({ runId: result.id, fromChars: prevChars, toChars: nextProfile.totalChars });
       profileStatsRef.current = nextProfile;
       saveProfileStats(nextProfile);
       setProfileStats(nextProfile);
@@ -139,6 +143,7 @@ export function useProfileSync() {
 
   return {
     profileStats,
+    lastXpGain,
     googleUser,
     syncPaused,
     syncBusy,

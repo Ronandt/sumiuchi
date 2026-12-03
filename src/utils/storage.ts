@@ -9,7 +9,8 @@ const CUSTOM_PARSED_KEY = 'sumiuchi_custom_parsed_v1';
 const ONBOARDED_KEY = 'sumiuchi_onboarded_v1';
 const SESSION_KEY = 'sumiuchi_session_v1';
 
-const MAX_HISTORY = 100;
+const MAX_HISTORY = 500;
+const KEEP_SENTENCES_RUNS = 250;
 
 export interface PersonalBest {
   kpm: number;
@@ -219,7 +220,9 @@ export function saveRunResult(result: RunResult): {
   isNewBest: boolean;
 } {
   const existingHistory = loadHistory();
-  let history = [result, ...existingHistory].slice(0, MAX_HISTORY);
+  let history = [result, ...existingHistory]
+    .slice(0, MAX_HISTORY)
+    .map((run, i) => (i < KEEP_SENTENCES_RUNS || !run.sentences ? run : { ...run, sentences: undefined }));
 
   const bests = loadPersonalBests();
   const key = getBestKey(result.category, result.modeLabel);

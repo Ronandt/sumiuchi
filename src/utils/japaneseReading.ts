@@ -1,5 +1,6 @@
 import { normalizeKana } from '../engine/typingEngine';
 import { katakanaToHiragana, type KuromojiToken, type KuromojiTokenizer } from './kuromoji';
+import { getReadingOverrides } from './readingOverrides';
 
 export const ALLOWED_TEXT_RE = /^[ぁ-んゔァ-ヶー一-鿿々、。！？「」・]+$/;
 export const VALID_KANA_RE = /^[ぁ-ろわを-ゔー、。！？「」・]+$/;
@@ -74,11 +75,34 @@ function readingsWithCounters(tokens: KuromojiToken[]): (string | undefined)[] {
   return readings;
 }
 
+function addNameWords(tok: KuromojiToken, nameWords: Set<string>): void {
+  if (tok.pos !== '名詞' || tok.pos_detail_1 !== '固有名詞') return;
+  for (const run of tok.surface_form.match(KANJI_GLOBAL_RE) ?? []) nameWords.add(run);
+}
+
+//longest run of whole tokens matching an override; never fires on part of a token (出来 inside 出来る)
+function overrideAt(tokens: KuromojiToken[], start: number): { end: number; kana: string } | null {
+  const { table, maxKeyLength } = getReadingOverrides();
+  if (table.size === 0) return null;
+  //kuromoji splits numbers per digit, so 二日 must not fire inside 十二日
+  const isNum = (i: number) => tokens[i]?.pos_detail_1 === '数';
+  if (isNum(start) && isNum(start - 1)) return null;
+  let surface = '';
+  let best: { end: number; kana: string } | null = null;
+  for (let j = start; j < tokens.length; j++) {
+    surface += tokens[j].surface_form;
+    if (surface.length > maxKeyLength) break;
+    const kana = table.get(surface);
+    if (kana && !(isNum(j) && isNum(j + 1))) best = { end: j, kana };
+  }
+  return best;
+}
+
 //kuromoji reading for a run of text, or null if any token has no usable reading
 export function readTokens(
   text: string,
   tokenizer: KuromojiTokenizer,
-  { allowAlnum = false }: ReadingOptions = {}
+  { allowAlnum = false, overrides = true }: ReadingOptions & { overrides?: boolean } = {}
 ): { kana: string; nameWords: string[] } | null {
   const parts: string[] = [];
   const nameWords = new Set<string>();
@@ -86,6 +110,13 @@ export function readTokens(
   const readings = readingsWithCounters(tokens);
 
   for (let i = 0; i < tokens.length; i++) {
+    const fix = overrides ? overrideAt(tokens, i) : null;
+    if (fix) {
+      parts.push(fix.kana);
+      tokens.slice(i, fix.end + 1).forEach((t) => addNameWords(t, nameWords));
+      i = fix.end;
+      continue;
+    }
     const tok = tokens[i];
     const reading = readings[i];
     const surf = tok.surface_form;
@@ -100,9 +131,7 @@ export function readTokens(
       const hira = katakanaToHiragana(reading);
       if (!VALID_KANA_RE.test(hira)) return null;
       parts.push(hira);
-      if (tok.pos === '名詞' && tok.pos_detail_1 === '固有名詞') {
-        for (const run of surf.match(KANJI_GLOBAL_RE) ?? []) nameWords.add(run);
-      }
+      addNameWords(tok, nameWords);
     }
   }
 

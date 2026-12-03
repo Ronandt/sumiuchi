@@ -32,10 +32,13 @@ interface CustomTextModalProps {
   onToggleMixCustom: (enabled: boolean) => void;
   onApply: (rawText: string, parsed: SentenceItem[]) => void;
   onApplyBook: (result: EpubImportResult, options: EpubImportOptions) => void;
+  //startAt: 0-based sentence to resume from, or null to keep the saved bookmark
   onContinueBook: (
-    fromStart: boolean,
+    startAt: number | null,
     drawSettings?: { order: 'sequential' | 'shuffled'; perSession: number }
   ) => void;
+  //text of a saved-book sentence, for the start-line preview
+  getBookSentence?: (index: number) => string | null;
   onDeleteBook: () => void;
   onClose: () => void;
   //true while closing fade plays
@@ -46,7 +49,12 @@ const SAMPLE_CUSTOM_TEXT = `明日は雨が降るらしい。傘を忘れない�
 有機化学	ゆうきかがく
 日本語[にほんご]の直接[ちょくせつ]ローマ字[じ]入力[にゅうりょく]を練習[れんしゅう]します。`;
 
-const MAX_SENTENCE_OPTIONS = [10, 20, 50, 100, 0];
+const MAX_SENTENCE_OPTIONS = [1, 5, 10, 20, 0];
+
+//ime and jis-kana boards type ０-９; number inputs would drop them
+const toAsciiDigits = (s: string) =>
+  s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/[^0-9]/g, '');
+
 type CustomTab = 'text' | 'epub';
 const CUSTOM_TABS: CustomTab[] = ['text', 'epub'];
 
@@ -60,6 +68,7 @@ export function CustomTextModal({
   onApply,
   onApplyBook,
   onContinueBook,
+  getBookSentence,
   onDeleteBook,
   onClose,
   closing = false,
@@ -93,11 +102,31 @@ export function CustomTextModal({
     order: savedBook?.order ?? 'sequential',
     minLength: 15,
     maxLength: 75,
-    maxSentences: savedBook && MAX_SENTENCE_OPTIONS.includes(savedBook.perSession)
+    maxSentences: savedBook && Number.isInteger(savedBook.perSession) && savedBook.perSession >= 0
       ? savedBook.perSession
       : 20,
     skipAteji: true,
   });
+  //raw text so typing "3" on the way to "35" doesn't snap; only valid numbers commit
+  const [countInput, setCountInput] = useState(() =>
+    savedBook && savedBook.perSession > 0 && !MAX_SENTENCE_OPTIONS.includes(savedBook.perSession)
+      ? String(savedBook.perSession)
+      : ''
+  );
+  const savedPosition = savedBook ? savedBook.position : 0;
+  const [startInput, setStartInput] = useState(() => String(savedPosition + 1));
+  //the book can finish loading after the modal opens
+  useEffect(() => setStartInput(String(savedPosition + 1)), [savedPosition]);
+  const savedTotal = savedBook?.total ?? 0;
+  const parsedStart = Number(startInput);
+  const startIndex =
+    Number.isInteger(parsedStart) && parsedStart >= 1 && savedTotal > 0
+      ? Math.min(parsedStart, savedTotal) - 1
+      : savedPosition;
+  const startPreview = savedTotal > 0 ? (getBookSentence?.(startIndex) ?? null) : null;
+  const startMoved = epubOptions.order === 'sequential' && startIndex !== savedPosition;
+  const continueLabel = startMoved ? (isEn ? 'Start here' : 'ここから') : isEn ? 'Continue' : '続きから';
+  const startNote = startMoved ? (isEn ? 'starts here' : '開始') : isEn ? 'picks up where you stopped' : '再開';
   const [minLenInput, setMinLenInput] = useState('15');
   const [maxLenInput, setMaxLenInput] = useState('75');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -261,12 +290,34 @@ export function CustomTextModal({
               key={cnt}
               type="button"
               aria-pressed={epubOptions.maxSentences === cnt}
-              className={`popover-seg nav-mono ${epubOptions.maxSentences === cnt ? 'active' : ''}`}
-              onClick={() => setEpubOptions((o) => ({ ...o, maxSentences: cnt }))}
+              className={`popover-seg popover-seg-num ${epubOptions.maxSentences === cnt && countInput === '' ? 'active' : ''}`}
+              onClick={() => {
+                setCountInput('');
+                setEpubOptions((o) => ({ ...o, maxSentences: cnt }));
+              }}
             >
               {cnt === 0 ? (isEn ? 'All' : 'すべて') : cnt}
             </button>
           ))}
+          <input
+            type="text"
+            inputMode="numeric"
+            className={`epub-num-input epub-count-input ${countInput !== '' ? 'is-set' : ''}`}
+            placeholder={isEn ? 'Custom' : '指定'}
+            aria-label={isEn ? 'Custom sentences per session' : '1回の文数を指定'}
+            value={countInput}
+            onChange={(e) => {
+              const raw = toAsciiDigits(e.target.value);
+              const n = Number(raw);
+              if (Number.isInteger(n) && n >= 1) {
+                setCountInput(raw);
+                setEpubOptions((o) => ({ ...o, maxSentences: n }));
+              } else if (raw === '') {
+                setCountInput('');
+                setEpubOptions((o) => ({ ...o, maxSentences: MAX_SENTENCE_OPTIONS.includes(o.maxSentences) ? o.maxSentences : 20 }));
+              }
+            }}
+          />
         </div>
       </div>
     </>
@@ -424,22 +475,45 @@ export function CustomTextModal({
                 <div className="epub-continue" data-epub-continue="true">
                   <div className="epub-continue-main">
                     <span className="epub-filename">{savedBook.title}</span>
-                    <span className="panel-subtitle">
-                      {savedBook.order === 'sequential'
-                        ? isEn
-                          ? `Sentence ${savedBook.position + 1} of ${savedBook.total} · picks up where you stopped`
-                          : `${savedBook.total}文中 ${savedBook.position + 1}文目から再開`
-                        : isEn
-                          ? `${savedBook.total} sentences · shuffled`
-                          : `全${savedBook.total}文・ランダム`}
-                    </span>
-                    {savedBook.order === 'sequential' && (
-                      <div className="epub-progress" aria-hidden="true">
+                    {epubOptions.order === 'sequential' ? (
+                      <>
+                        <span className="panel-subtitle epub-start-line">
+                          {isEn ? 'Sentence' : ''}
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            className="epub-num-input epub-start-input"
+                            aria-label={isEn ? 'Start from sentence' : '開始する文'}
+                            value={startInput}
+                            onChange={(e) => setStartInput(toAsciiDigits(e.target.value))}
+                            onBlur={() => setStartInput(String(startIndex + 1))}
+                          />
+                          {isEn ? `of ${savedBook.total} · ${startNote}` : `文目から${startNote}（全${savedBook.total}文）`}
+                        </span>
                         <div
-                          className="epub-progress-fill"
-                          style={{ width: `${(savedBook.position / Math.max(1, savedBook.total)) * 100}%` }}
-                        />
-                      </div>
+                          className="epub-progress is-seekable"
+                          aria-hidden="true"
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                            setStartInput(String(Math.min(savedBook.total, Math.floor(frac * savedBook.total) + 1)));
+                          }}
+                        >
+                          <div
+                            className="epub-progress-fill"
+                            style={{ width: `${(startIndex / Math.max(1, savedBook.total)) * 100}%` }}
+                          />
+                        </div>
+                        {startPreview && (
+                          <p className="epub-start-preview" lang="ja">
+                            {startPreview}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <span className="panel-subtitle">
+                        {isEn ? `${savedBook.total} sentences · shuffled` : `全${savedBook.total}文・ランダム`}
+                      </span>
                     )}
                   </div>
                   <div className="epub-params epub-continue-settings">{renderDrawControls()}</div>
@@ -472,11 +546,11 @@ export function CustomTextModal({
                         {isEn ? 'Remove' : '削除'}
                       </button>
                     )}
-                    {savedBook.order === 'sequential' && savedBook.position > 0 && (
+                    {epubOptions.order === 'sequential' && savedPosition > 0 && !startMoved && (
                       <button
                         type="button"
                         className="quiet-action"
-                        onClick={() => onContinueBook(true, drawSettings)}
+                        onClick={() => onContinueBook(0, drawSettings)}
                       >
                         {isEn ? 'Start over' : '最初から'}
                       </button>
@@ -484,10 +558,10 @@ export function CustomTextModal({
                     <button
                       type="button"
                       className="editorial-btn-primary"
-                      onClick={() => onContinueBook(false, drawSettings)}
+                      onClick={() => onContinueBook(startMoved ? startIndex : null, drawSettings)}
                       data-epub-continue-btn="true"
                     >
-                      {isEn ? 'Continue' : '続きから'}
+                      {continueLabel}
                     </button>
                   </div>
                 </div>
@@ -568,13 +642,12 @@ export function CustomTextModal({
                   <span className="popover-label">{isEn ? 'Length (chars)' : '文字数'}</span>
                   <div className="epub-len-inputs">
                     <input
-                      type="number"
-                      min={8}
-                      max={120}
+                      type="text"
+                      inputMode="numeric"
                       className="epub-num-input"
                       value={minLenInput}
                       onChange={(e) => {
-                        const raw = e.target.value;
+                        const raw = toAsciiDigits(e.target.value);
                         setMinLenInput(raw);
                         const n = Number(raw);
                         if (raw !== '' && Number.isFinite(n) && n >= 8 && n <= 120) {
@@ -602,13 +675,12 @@ export function CustomTextModal({
                     />
                     <span className="meta-sep">–</span>
                     <input
-                      type="number"
-                      min={15}
-                      max={150}
+                      type="text"
+                      inputMode="numeric"
                       className="epub-num-input"
                       value={maxLenInput}
                       onChange={(e) => {
-                        const raw = e.target.value;
+                        const raw = toAsciiDigits(e.target.value);
                         setMaxLenInput(raw);
                         const n = Number(raw);
                         if (raw !== '' && Number.isFinite(n) && n >= epubOptions.minLength + 5 && n <= 150) {

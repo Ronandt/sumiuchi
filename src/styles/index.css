@@ -260,6 +260,160 @@ button:focus-visible {
   color: var(--text-muted);
 }
 
+/*both labels share one grid cell so the button never changes width when xp shows*/
+.nav-history {
+  position: relative;
+}
+
+.nav-swap {
+  display: inline-grid;
+}
+
+.nav-swap-item {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 5px;
+  white-space: nowrap;
+  transition: opacity 0.25s ease;
+}
+
+.nav-swap-xp,
+.nav-history.is-xp .nav-swap-default {
+  opacity: 0;
+}
+
+.nav-history.is-xp .nav-swap-xp {
+  opacity: 1;
+}
+
+.nav-xp-gain {
+  display: inline-grid;
+  justify-items: end;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-xp-gain > * {
+  grid-area: 1 / 1;
+}
+
+.nav-xp-sizer {
+  visibility: hidden;
+}
+
+/*padding reserved up front so the stamp's border never shifts the label*/
+.nav-xp-level {
+  position: relative;
+  display: inline-flex;
+  padding: 0 4px;
+  margin-right: -4px;
+  border-radius: 3px;
+}
+
+/*level-up: the new Lv lands like a hanko, with a faint ink ring spreading out*/
+.nav-xp-level.is-stamped {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px currentColor;
+  animation: lv-stamp 0.42s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+
+.nav-xp-level.is-stamped::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  opacity: 0;
+  animation: lv-ink-ring 0.9s ease-out 0.18s;
+  pointer-events: none;
+}
+
+.nav-lv-roll {
+  display: inline-block;
+  animation: lv-roll 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes lv-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.9) rotate(-10deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.92) rotate(-3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-3deg);
+  }
+}
+
+@keyframes lv-ink-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.9, 2.4);
+  }
+}
+
+@keyframes lv-roll {
+  from {
+    opacity: 0;
+    transform: translateY(70%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.nav-xp-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1.5px;
+  height: 1.5px;
+  background: var(--border-strong);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.nav-history.is-xp .nav-xp-bar {
+  opacity: 1;
+}
+
+.nav-xp-fill {
+  display: block;
+  height: 100%;
+  background: var(--text-primary);
+  transform-origin: left center;
+}
+
+.nav-xp-fill.is-animating {
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-swap-item,
+  .nav-xp-bar,
+  .nav-xp-fill.is-animating {
+    transition: none;
+  }
+
+  .nav-xp-level.is-stamped,
+  .nav-xp-level.is-stamped::after,
+  .nav-lv-roll {
+    animation: none;
+  }
+}
+
 .nav-mono {
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -447,13 +601,30 @@ button:focus-visible {
 .epub-continue-main {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
 }
 
-.epub-continue-settings {
-  padding-top: 10px;
+/*the progress bar already divides title from settings; shuffled books have none, so draw a line then*/
+.epub-continue-main:not(:has(.epub-progress)) + .epub-continue-settings {
   border-top: 1px solid var(--border);
+}
+
+/*the next block draws its own divider, so the last row skips its own*/
+.epub-param-row:not(:has(~ .epub-param-row)) {
+  border-bottom: none;
+}
+
+.epub-continue .epub-filename {
+  font-family: var(--font-sans);
+  font-size: 0.92rem;
+  font-weight: 600;
+  word-break: normal;
+}
+
+.epub-continue .panel-subtitle {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .epub-continue-actions {
@@ -467,6 +638,12 @@ button:focus-visible {
   gap: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
+}
+
+/*right after the epub rows, drop .modal-body's gap so the divider keeps the rows' 8px rhythm*/
+.modal-body:has(.epub-panel > .epub-params:last-child) .custom-mix-row {
+  margin-top: -20px;
+  padding-top: 8px;
 }
 
 .custom-mix-copy {
@@ -512,6 +689,76 @@ button:focus-visible {
 .epub-progress-fill {
   height: 100%;
   background: var(--text-secondary);
+}
+
+.epub-start-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.epub-start-input {
+  width: 64px;
+  height: 22px;
+}
+
+/*3px bar, so pad the click target without changing how it looks*/
+.epub-progress.is-seekable {
+  position: relative;
+  overflow: visible;
+  cursor: pointer;
+}
+
+.epub-progress.is-seekable::before {
+  content: '';
+  position: absolute;
+  inset: -7px 0;
+}
+
+.epub-progress.is-seekable .epub-progress-fill {
+  border-radius: inherit;
+  transition: width 0.15s ease;
+}
+
+.epub-progress.is-seekable:hover .epub-progress-fill {
+  background: var(--text-primary);
+}
+
+.epub-start-preview {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.epub-num-input.epub-count-input {
+  width: 68px;
+  margin-left: 4px;
+}
+
+/*spinner arrows crowd a 24px box; typing or the presets do the job*/
+.epub-num-input {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.epub-num-input::-webkit-inner-spin-button,
+.epub-num-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.epub-count-input::placeholder {
+  color: var(--text-muted);
+}
+
+.epub-count-input.is-set {
+  background: var(--bg-subtle);
+  font-weight: 600;
 }
 
 .text-link-range {
@@ -1504,7 +1751,7 @@ button:focus-visible {
   font-family: var(--font-mono);
   font-size: 0.68rem;
   line-height: 1;
-  padding: 4px 6px 2px;
+  padding: 3px 6px;
   border-radius: 5px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-strong);
@@ -2067,7 +2314,7 @@ button:focus-visible {
   font-family: var(--font-mono);
   font-size: 0.68rem;
   line-height: 1;
-  padding: 4px 6px 2px;
+  padding: 3px 6px;
   border-radius: 4px;
   border: 1px solid currentColor;
   opacity: 0.65;
@@ -2793,13 +3040,39 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
   color: var(--text-muted);
 }
 
-.text-nav-book-label {
-  font-size: 0.78rem;
-  color: var(--text-muted);
-  max-width: 240px;
+/*book name doubles as the edit link; "edit" trails as a quiet hint*/
+.nav-book {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 340px;
+}
+
+/*『 carries half an em of built-in space*/
+.nav-book-title {
+  margin-left: -0.4em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.nav-book-meta {
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-book-edit {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  transition: color 0.14s ease;
+}
+
+.nav-book:hover .nav-book-edit,
+.nav-book:focus-visible .nav-book-edit {
+  color: var(--text-secondary);
 }
 
 .custom-text-hint {
@@ -3004,7 +3277,7 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
 }
 
 .epub-continue .epub-params {
-  padding: 10px 0 0;
+  padding: 0;
   border-radius: 0;
   background: transparent;
   border: none;
@@ -3016,8 +3289,20 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 42px;
   padding: 8px 0;
   border-bottom: 1px solid var(--border);
+}
+
+/*one control height for segments and number inputs so rows line up*/
+.epub-param-row .popover-seg {
+  line-height: 18px;
+}
+
+.popover-seg-num {
+  min-width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .epub-param-row:last-child {
@@ -3031,14 +3316,16 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
 }
 
 .epub-num-input {
-  width: 58px;
-  padding: 4px 6px;
-  border-radius: 6px;
+  width: 52px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.76rem;
   text-align: center;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }

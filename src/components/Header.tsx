@@ -3,6 +3,8 @@ import type { CategoryId, SessionMode, UserSettings } from '../types';
 import { getUiCopy } from '../utils/i18n';
 import { playKeyClick, setSoundVolume } from '../utils/sound';
 import { BrandSeal } from './BrandSeal';
+import { HistoryNavButton } from './HistoryNavButton';
+import type { XpGain } from '../utils/profileStats';
 import { useExitTransition } from '../utils/useExitTransition';
 import {
   applyFuriganaOption,
@@ -21,9 +23,10 @@ interface HeaderProps {
   isResultsShown: boolean;
   isDisplayOpen: boolean;
   profileLevel: number | null;
+  xpGain: XpGain | null;
   hasCustomSentences: boolean;
   customLineCount: number;
-  savedBookLabel?: string | null;
+  savedBook?: { title: string; position: number; total: number } | null;
   lastSentenceCategory: CategoryId;
   onSetDisplayOpen: (open: boolean) => void;
   onSelectCategory: (cat: CategoryId) => void;
@@ -72,9 +75,10 @@ export function Header({
   isResultsShown,
   isDisplayOpen,
   profileLevel,
+  xpGain,
   hasCustomSentences,
   customLineCount,
-  savedBookLabel = null,
+  savedBook = null,
   lastSentenceCategory,
   onSetDisplayOpen,
   onSelectCategory,
@@ -441,15 +445,14 @@ export function Header({
             )}
           </div>
 
-          <button
-            type="button"
-            className="nav-action"
-            onClick={onOpenHistory}
+          <HistoryNavButton
+            label={t.btnHistory}
             title={t.btnHistoryTitle}
-          >
-            {t.btnHistory}
-            {profileLevel !== null ? <span className="nav-count">Lv.{profileLevel}</span> : null}
-          </button>
+            level={profileLevel}
+            levelUpLabel={t.xpLevelUp}
+            xpGain={xpGain}
+            onClick={onOpenHistory}
+          />
 
           <button
             type="button"
@@ -653,20 +656,31 @@ export function Header({
                   <span className="text-nav-sep" aria-hidden="true">
                     ·
                   </span>
-                  {savedBookLabel && (
-                    <span className="text-nav-book-label" title={savedBookLabel}>
-                      {savedBookLabel}
-                    </span>
+                  {savedBook ? (
+                    <button
+                      type="button"
+                      className="text-link nav-book"
+                      onClick={onOpenCustomModal}
+                      title={`${savedBook.title} · ${t.btnCustomEditTitle}`}
+                      data-custom-edit="true"
+                    >
+                      <span className="nav-book-title">『{savedBook.title}』</span>
+                      <span className="nav-book-meta">
+                        {savedBook.position}/{savedBook.total}
+                      </span>
+                      <span className="nav-book-edit">{t.customEditBook}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={onOpenCustomModal}
+                      title={t.btnCustomEditTitle}
+                      data-custom-edit="true"
+                    >
+                      {t.customEditSource}
+                    </button>
                   )}
-                  <button
-                    type="button"
-                    className="text-link"
-                    onClick={onOpenCustomModal}
-                    title={t.btnCustomEditTitle}
-                    data-custom-edit="true"
-                  >
-                    {t.customEditSource}
-                  </button>
                 </>
               )}
             </div>

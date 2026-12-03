@@ -14,6 +14,7 @@ import {
   saveBook,
   saveCustomSource,
   sessionSentences,
+  setBookPosition,
   setBookStore,
   updateBookSettings,
 } from './bookLibrary';
@@ -101,6 +102,15 @@ describe('bookLibrary', () => {
     advanceBookPosition(4, 10);
     resetBookPosition();
     expect((await loadBook())!.position).toBe(0);
+  });
+
+  it('jumps to an exact sentence, wrapping out-of-range positions into the book', async () => {
+    await saveBook(createBook('本', sentences, 'sequential', 3));
+    expect(setBookPosition(7, 10)).toBe(7);
+    expect(indices(sessionSentences((await loadBook())!))).toEqual([7, 8, 9]);
+    expect(setBookPosition(12, 10)).toBe(2);
+    expect(setBookPosition(-1, 10)).toBe(9);
+    expect((await loadBook())!.position).toBe(9);
   });
 
   it('custom source is "book" only when a saved book exists', async () => {

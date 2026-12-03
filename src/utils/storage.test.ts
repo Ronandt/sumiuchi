@@ -129,4 +129,17 @@ describe('new best', () => {
       localStorage.setItem = origSetItem;
     }
   });
+
+  it('keeps 500 runs and drops sentence lists past the newest 250', () => {
+    const sentence = { id: 's1', category: 'everyday' as const, text: '本', kana: 'ほん', difficulty: 1 as const };
+    const existing = Array.from({ length: 520 }, (_, i) => ({ ...run(100), id: `old-${i}`, sentences: [sentence] }));
+    store.set('sumiuchi_history_v1', JSON.stringify(existing));
+
+    const { history } = saveRunResult({ ...run(100), id: 'new', sentences: [sentence] });
+    expect(history).toHaveLength(500);
+    expect(history[0].id).toBe('new');
+    expect(history[249].sentences).toHaveLength(1);
+    expect(history[250].sentences).toBeUndefined();
+    expect(loadHistory()).toHaveLength(500);
+  });
 });

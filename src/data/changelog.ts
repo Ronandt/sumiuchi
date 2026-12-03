@@ -8,6 +8,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-03',
+    items: {
+      en: [
+        'Much better readings for imported books and text (台詞, 明後日, 所謂 and ~600 more).',
+        'Run history now keeps your last 500 runs.',
+        'XP gained and level-ups now flash in the header after each run.',
+        'EPUBs: start from any sentence and pick any number of sentences per session.',
+      ],
+      ja: [
+        '取り込んだ本・テキストの読みを大幅に改善（台詞、明後日、所謂など約600語）。',
+        '履歴の保存上限を500件に拡大。',
+        'ラン後にヘッダーへ獲得XPとレベルアップを表示。',
+        'EPUB：好きな文から開始、1回の文数も自由に指定できるように。',
+      ],
+    },
+  },
+  {
     date: '2026-12-02',
     items: {
       en: [

@@ -3,6 +3,10 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { readTokens } from './japaneseReading';
 import type { KuromojiTokenizer } from './kuromoji';
+import { setReadingOverrides } from './readingOverrides';
+import overrides from '../data/readingOverrides.json';
+
+setReadingOverrides(overrides);
 
 const kuromoji = createRequire(import.meta.url)('kuromoji') as {
   builder(opts: { dicPath: string }): {
@@ -71,5 +75,49 @@ describe('readTokens counters', () => {
 
   it('fixes counters inside a sentence', () => {
     expect(read('一週間ぶりに帰ってきた')).toBe('いっしゅうかんぶりにかえってきた');
+  });
+});
+
+describe('readTokens overrides', () => {
+  it.each([
+    ['台詞', 'せりふ'],
+    ['明後日', 'あさって'],
+    ['日本', 'にほん'],
+    ['日本人', 'にほんじん'],
+    ['和英', 'わえい'],
+    ['振り仮名', 'ふりがな'],
+    ['所謂', 'いわゆる'],
+    ['他人事', 'ひとごと'],
+    ['其処', 'そこ'],
+    ['部屋中', 'へやじゅう'],
+    ['洒落', 'しゃれ'],
+  ])('%s → %s', (text, kana) => {
+    expect(read(text)).toBe(kana);
+  });
+
+  it('applies inside sentences', () => {
+    expect(read('彼の台詞は短かった')).toBe('かれのせりふはみじかかった');
+    expect(read('明後日は日本に帰る')).toBe('あさってはにほんにかえる');
+  });
+
+  it('only matches whole tokens', () => {
+    expect(read('宿題が出来る')).toBe('しゅくだいができる');
+    expect(read('今日は暑い')).toBe('きょうはあつい');
+    expect(read('外国人が多い')).toBe('がいこくじんがおおい');
+  });
+
+  it('never fires inside a number', () => {
+    expect(read('五分後に出る')).toBe('ごふんごにでる');
+    expect(read('十五日に会う')).toBe('じゅうごにちにあう');
+    expect(read('一千万円')).toBe('いっせんまんえん');
+    expect(read('三十日')).toBe('さんじゅうにち');
+    expect(read('二十三日')).toBe('にじゅうさんにち');
+    expect(read('二分待った')).toBe('にふんまった');
+    expect(read('十二月三日')).toBe('じゅうにがつみっか');
+    expect(read('二十日')).toBe('はつか');
+  });
+
+  it('can be turned off', () => {
+    expect(readTokens('台詞', tokenizer, { overrides: false })?.kana).toBe('だいし');
   });
 });

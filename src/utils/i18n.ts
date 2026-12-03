@@ -61,6 +61,7 @@ export interface UiCopy {
   customOrderSequential: string;
   customOrderShuffled: string;
   customEditSource: string;
+  customEditBook: string;
   navCustomAria: string;
   wordLevelLabels: Record<'all' | 'beginner' | 'easy' | 'normal' | 'hard', string>;
   //difficulty badges
@@ -104,6 +105,7 @@ export interface UiCopy {
   resultsCorrectMistypes: (correct: number, mistypes: number) => string;
   resultsMaxStreakSub: string;
   resultsRevealsSub: string;
+  xpLevelUp: string;
   resultsKpmChartTitle: string;
   resultsMistypedTitle: string;
   resultsMistypedSub: string;
@@ -283,6 +285,7 @@ const JA_COPY: UiCopy = {
   customOrderSequential: '順番',
   customOrderShuffled: 'ランダム',
   customEditSource: '編集 / 読込',
+  customEditBook: '編集',
   navCustomAria: 'カスタム設定',
   wordLevelLabels: {
     all: '全レベル',
@@ -336,6 +339,7 @@ const JA_COPY: UiCopy = {
   resultsCorrectMistypes: (correct, mistypes) => `${correct} 正打 / ${mistypes} ミス`,
   resultsMaxStreakSub: '連続正打',
   resultsRevealsSub: '今回の表示回数',
+  xpLevelUp: 'レベルアップ',
   resultsKpmChartTitle: 'KPM 推移',
   resultsMistypedTitle: '苦手な仮名',
   resultsMistypedSub: 'ミスタイプ内訳',
@@ -556,6 +560,7 @@ const EN_COPY: UiCopy = {
   customOrderSequential: 'Sequential',
   customOrderShuffled: 'Shuffled',
   customEditSource: 'Edit / Import',
+  customEditBook: 'edit',
   navCustomAria: 'Custom options',
   wordLevelLabels: {
     all: 'All levels',
@@ -609,6 +614,7 @@ const EN_COPY: UiCopy = {
   resultsCorrectMistypes: (correct, mistypes) => `${correct} correct / ${mistypes} missed`,
   resultsMaxStreakSub: 'best streak',
   resultsRevealsSub: 'shown in run',
+  xpLevelUp: 'Level up',
   resultsKpmChartTitle: 'KPM over time',
   resultsMistypedTitle: 'Most mistyped kana',
   resultsMistypedSub: 'error breakdown',

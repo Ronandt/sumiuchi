@@ -1,3 +1,5 @@
+import { loadReadingOverrides } from './readingOverrides';
+
 export interface KuromojiToken {
   surface_form: string;
   pos: string;
@@ -80,16 +82,18 @@ function loadKuromojiScript(): Promise<KuromojiGlobal> {
 export async function getTokenizer(): Promise<KuromojiTokenizer> {
   if (tokenizerPromise) return tokenizerPromise;
 
-  tokenizerPromise = loadKuromojiScript()
-    .then(
-      (kuromoji) =>
-        new Promise<KuromojiTokenizer>((resolve, reject) => {
-          kuromoji.builder({ dicPath: `${getBaseUrl()}kuromoji-dict/` }).build((err, tokenizer) => {
-            if (err || !tokenizer) reject(err ?? new Error('Failed to build Japanese dictionary'));
-            else resolve(tokenizer);
-          });
-        })
-    )
+  const build = loadKuromojiScript().then(
+    (kuromoji) =>
+      new Promise<KuromojiTokenizer>((resolve, reject) => {
+        kuromoji.builder({ dicPath: `${getBaseUrl()}kuromoji-dict/` }).build((err, tokenizer) => {
+          if (err || !tokenizer) reject(err ?? new Error('Failed to build Japanese dictionary'));
+          else resolve(tokenizer);
+        });
+      })
+  );
+
+  tokenizerPromise = Promise.all([build, loadReadingOverrides()])
+    .then(([tokenizer]) => tokenizer)
     .catch((err) => {
       //don't cache failures (e.g. offline before the dict was ever fetched)
       tokenizerPromise = null;
