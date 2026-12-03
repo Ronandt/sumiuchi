@@ -66,7 +66,7 @@ describe('queue helpers', () => {
   it('knows the last line of fixed-length runs', () => {
     expect(isLastLine({ type: 'all' }, 2, 3)).toBe(true);
     expect(isLastLine({ type: 'all' }, 1, 3)).toBe(false);
-    expect(isLastLine({ type: 'words', count: 18 }, 1, 0)).toBe(true);
+    expect(isLastLine({ type: 'words', count: 25 }, 2, 0)).toBe(true);
     expect(isLastLine({ type: 'endless' }, 99, 3)).toBe(false);
   });
 

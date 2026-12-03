@@ -1,0 +1,136 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import type { BookOrder } from '../../session/useCustomSource';
+import { toAsciiDigits } from './EpubControls';
+
+export interface SavedBookSummary {
+  title: string;
+  position: number;
+  total: number;
+  order: BookOrder;
+  perSession: number;
+}
+
+interface SavedBookPanelProps {
+  book: SavedBookSummary;
+  //order picked in the draw controls below (may differ from the saved one)
+  order: BookOrder;
+  isEn: boolean;
+  drawControls: ReactNode;
+  getBookSentence?: (index: number) => string | null;
+  //startAt: 0-based sentence to resume from, or null to keep the bookmark
+  onContinue: (startAt: number | null) => void;
+  onDelete: () => void;
+}
+
+//the imported book: pick a start sentence (sequential only), tweak the draw, continue or remove
+export function SavedBookPanel({
+  book,
+  order,
+  isEn,
+  drawControls,
+  getBookSentence,
+  onContinue,
+  onDelete,
+}: Readonly<SavedBookPanelProps>) {
+  const { position, total } = book;
+  const [startInput, setStartInput] = useState(String(position + 1));
+  //the book can finish loading after the modal opens
+  useEffect(() => setStartInput(String(position + 1)), [position]);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const parsed = Number(startInput);
+  const startIndex = Number.isInteger(parsed) && parsed >= 1 && total > 0 ? Math.min(parsed, total) - 1 : position;
+  const sequential = order === 'sequential';
+  const startMoved = sequential && startIndex !== position;
+  const preview = total > 0 ? (getBookSentence?.(startIndex) ?? null) : null;
+  const startNote = startMoved ? (isEn ? 'starts here' : '開始') : isEn ? 'picks up where you stopped' : '再開';
+
+  return (
+    <div className="epub-continue" data-epub-continue="true">
+      <div className="epub-continue-main">
+        <span className="epub-filename">{book.title}</span>
+        {sequential ? (
+          <>
+            <span className="panel-subtitle epub-start-line">
+              {isEn ? 'Sentence' : ''}
+              <input
+                type="text"
+                inputMode="numeric"
+                className="epub-num-input epub-start-input"
+                aria-label={isEn ? 'Start from sentence' : '開始する文'}
+                value={startInput}
+                onChange={(e) => setStartInput(toAsciiDigits(e.target.value))}
+                onBlur={() => setStartInput(String(startIndex + 1))}
+              />
+              {isEn ? `of ${total} · ${startNote}` : `文目から${startNote}（全${total}文）`}
+            </span>
+            <div
+              className="epub-progress is-seekable"
+              aria-hidden="true"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                setStartInput(String(Math.min(total, Math.floor(frac * total) + 1)));
+              }}
+            >
+              <div className="epub-progress-fill" style={{ width: `${(startIndex / Math.max(1, total)) * 100}%` }} />
+            </div>
+            {preview && (
+              <p className="epub-start-preview" lang="ja">
+                {preview}
+              </p>
+            )}
+          </>
+        ) : (
+          <span className="panel-subtitle">{isEn ? `${total} sentences · shuffled` : `全${total}文・ランダム`}</span>
+        )}
+      </div>
+
+      <div className="epub-params epub-continue-settings">{drawControls}</div>
+
+      <div className="stage-action-buttons epub-continue-actions">
+        {confirmDelete ? (
+          <>
+            <button
+              type="button"
+              className="quiet-action quiet-danger"
+              onClick={() => {
+                setConfirmDelete(false);
+                onDelete();
+              }}
+              data-epub-delete-confirm="true"
+            >
+              {isEn ? 'Yes, remove' : '削除する'}
+            </button>
+            <button type="button" className="quiet-action" onClick={() => setConfirmDelete(false)}>
+              {isEn ? 'Keep' : 'やめる'}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="quiet-action"
+            onClick={() => setConfirmDelete(true)}
+            title={isEn ? 'Delete this book and your progress' : 'この本と進行状況を削除'}
+            data-epub-delete="true"
+          >
+            {isEn ? 'Remove' : '削除'}
+          </button>
+        )}
+        {sequential && position > 0 && !startMoved && (
+          <button type="button" className="quiet-action" onClick={() => onContinue(0)}>
+            {isEn ? 'Start over' : '最初から'}
+          </button>
+        )}
+        <button
+          type="button"
+          className="editorial-btn-primary"
+          onClick={() => onContinue(startMoved ? startIndex : null)}
+          data-epub-continue-btn="true"
+        >
+          {startMoved ? (isEn ? 'Start here' : 'ここから') : isEn ? 'Continue' : '続きから'}
+        </button>
+      </div>
+    </div>
+  );
+}
