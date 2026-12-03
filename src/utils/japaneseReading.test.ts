@@ -5,6 +5,7 @@ import { readTokens } from './japaneseReading';
 import type { KuromojiTokenizer } from './kuromoji';
 import { setReadingOverrides } from './readingOverrides';
 import overrides from '../data/readingOverrides.json';
+import wordReadings from '../../scripts/word-readings.json';
 
 setReadingOverrides(overrides);
 
@@ -119,5 +120,12 @@ describe('readTokens overrides', () => {
 
   it('can be turned off', () => {
     expect(readTokens('台詞', tokenizer, { overrides: false })?.kana).toBe('だいし');
+  });
+});
+
+//scripts/word-readings.json feeds both the corpus extractor and this table; keep them in agreement
+describe('shared word readings', () => {
+  it.each(Object.entries(wordReadings))('%s → %s', (word, kana) => {
+    expect(read(`それは${word}だった`)).toBe(`それは${kana}だった`);
   });
 });

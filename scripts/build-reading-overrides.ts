@@ -4,6 +4,8 @@
    allowlist of homographs where kuromoji picks the rarer reading.
 
    usage: npx vite-node scripts/build-reading-overrides.ts -- path/to/JMdict_e.gz
+          npx vite-node scripts/build-reading-overrides.ts -- --manual-only
+          (re-applies scripts/word-readings.json to the existing table, no JMdict needed)
    JMdict: https://www.edrdg.org/jmdict/j_jmdict.html (CC BY-SA 4.0, EDRDG) */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,6 +17,8 @@ import type { KuromojiTokenizer } from '../src/utils/kuromoji';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'src/data/readingOverrides.json');
+//hand-curated, tokenizer-independent readings, shared with extract-corpus.py
+const WORD_READINGS = path.join(ROOT, 'scripts/word-readings.json');
 
 //kuromoji's reading is already fine (or the jmdict pick is worse / context-dependent)
 const DENY = new Set([
@@ -38,21 +42,8 @@ const ALLOW_ALT = new Set([
   '鉄製', '緑化', '教示', '性根',
 ]);
 
-//not (or not usefully) in jmdict's common set; mostly ported from extract-corpus.py WORD_READING_OVERRIDES
-const MANUAL: Record<string, string> = {
-  佛蘭西: 'ふらんす',
-  英吉利: 'いぎりす',
-  部屋中: 'へやじゅう',
-  国中: 'くにじゅう',
-  街中: 'まちじゅう',
-  家中: 'いえじゅう',
-  学校中: 'がっこうじゅう',
-  一日中: 'いちにちじゅう',
-  一年中: 'いちねんじゅう',
-  其処: 'そこ',
-  何処: 'どこ',
-  彼処: 'あそこ',
-};
+//kept only where kuromoji gets them wrong
+const MANUAL: Record<string, string> = JSON.parse(fs.readFileSync(WORD_READINGS, 'utf8'));
 
 const FRAME_PRE = 'それは';
 const FRAME_SUF = 'だった';
@@ -135,11 +126,15 @@ function buildTokenizer(): Promise<KuromojiTokenizer> {
 }
 
 async function main() {
-  const jmPath = process.argv.slice(2).find((a) => a !== '--');
-  if (!jmPath) throw new Error('usage: vite-node scripts/build-reading-overrides.ts -- JMdict_e.gz');
-  const jm = parseJmdict(jmPath);
+  const args = process.argv.slice(2).filter((a) => a !== '--');
+  const manualOnly = args.includes('--manual-only');
+  const jmPath = args.find((a) => !a.startsWith('--'));
+  if (!manualOnly && !jmPath) {
+    throw new Error('usage: vite-node scripts/build-reading-overrides.ts -- JMdict_e.gz | --manual-only');
+  }
+  const jm = manualOnly ? new Map<string, string[]>() : parseJmdict(jmPath!);
   const tokenizer = await buildTokenizer();
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = manualOnly ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
   const counts = { miss: 0, alt: 0, manual: 0, denied: 0 };
 
   for (const [keb, readings] of jm) {

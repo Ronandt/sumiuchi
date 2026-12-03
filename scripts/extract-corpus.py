@@ -142,41 +142,17 @@ RENDAKU_AFTER_NOUN = {
     "作り": "づくり",
 }
 
-WORD_READING_OVERRIDES = {
-    "味方": "みかた",
-    "敵味方": "てきみかた",
-    "佛蘭西": "ふらんす",
-    "仏蘭西": "ふらんす",
-    "亜米利加": "あめりか",
-    "英吉利": "いぎりす",
-    "独逸": "どいつ",
-    "露西亜": "ろしあ",
-    "伊太利": "いたりあ",
-    "中里家": "なかざとけ",
-    "部屋中": "へやじゅう",
-    "国中": "くにじゅう",
-    "世界中": "せかいじゅう",
-    "街中": "まちじゅう",
-    "町中": "まちじゅう",
-    "家中": "いえじゅう",
-    "学校中": "がっこうじゅう",
-    "一日中": "いちにちじゅう",
-    "一年中": "いちねんじゅう",
+#tokenizer-independent word readings, shared with the app's kuromoji overrides (scripts/build-reading-overrides.ts)
+WORD_READINGS_PATH = Path(__file__).resolve().parent / "word-readings.json"
+#sudachi-only quirks, not wrong in kuromoji
+SUDACHI_READING_QUIRKS = {
     #sudachi dictionary reads 一回 as いちかい (wtf), should be いっかい.
     "一回": "いっかい",
-    #another special case 時々地図 -> じじちず
-    "時々": "ときどき",
-    #for some reason it's parsed as かず
-    "数十": "すうじゅう",
-    "数百": "すうひゃく",
-    "数千": "すうせん",
-    "数万": "すうまん",
     "訳し": "やくし",
-    "日本": "にほん",
-    "大日本帝国": "だいにっぽんていこく",
-    #sudachi core reads 私 as わたくし everywhere, even casual narration
-    "私": "わたし",
-    "私達": "わたしたち",
+}
+WORD_READING_OVERRIDES = {
+    **json.loads(WORD_READINGS_PATH.read_text(encoding="utf-8")),
+    **SUDACHI_READING_QUIRKS,
 }
 
 #per-sentence reading fixes from a manual proofread, keyed by sha1(text)[:16] so no book text sits in the repo.
