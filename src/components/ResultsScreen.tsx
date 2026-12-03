@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { CategoryId, RunResult, SentenceItem } from '../types';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
+import { computeNiceScale } from '../utils/profileCharts';
 import { useExitTransition } from '../utils/useExitTransition';
 import { getBestIdByMode, HistoryRunRow, HistoryTableHead } from './HistoryTable';
 import { ShareCardModal } from './ShareCardModal';
@@ -20,27 +21,6 @@ interface ResultsScreenProps {
 
 //full list lives in HistoryModal
 const RECENT_RUNS_SHOWN = 8;
-
-const NICE_STEPS = [10, 20, 25, 50, 75, 100, 150, 200, 250, 500, 1000, 2000];
-
-function computeNiceScale(rawMin: number, rawMax: number): [number, number, number] {
-  const safeMax = Math.max(rawMax, 60);
-  const safeMin = Math.max(0, Math.min(rawMin, safeMax));
-  const paddedMin = Math.max(0, safeMin - 10);
-
-  for (const step of NICE_STEPS) {
-    const snap = step % 50 === 0 ? 50 : step % 25 === 0 ? 25 : step;
-    const minTick = Math.max(0, Math.floor(paddedMin / snap) * snap);
-    const maxTick = minTick + step * 2;
-    if (maxTick >= safeMax) {
-      return [minTick, minTick + step, maxTick];
-    }
-  }
-
-  const fallbackStep = Math.ceil((safeMax - paddedMin) / 2 / 500) * 500 || 500;
-  const minTick = Math.max(0, Math.floor(paddedMin / 500) * 500);
-  return [minTick, minTick + fallbackStep, minTick + fallbackStep * 2];
-}
 
 function NewBestHanko({ label }: { label: string }) {
   return (

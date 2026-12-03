@@ -12,6 +12,7 @@ import { isGoogleSyncConfigured, type GoogleUserInfo } from '../utils/googleDriv
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
 import { getNextTabOnKeyDown, useModalFocusTrap } from '../utils/useModalFocusTrap';
 import { getBestIdByMode, HistoryRunRow, HistoryTableHead } from './HistoryTable';
+import { CategoryBreakdownTable, SpeedTrendChart } from './ProfileStatsCharts';
 
 interface HistoryModalProps {
   history: RunResult[];
@@ -207,10 +208,10 @@ export function HistoryModal({
         )
       : null;
 
-  //per-mode best KPM combining all-time persisted bests with recent history
+  //per-mode best KPM & WPM combining all-time persisted bests with recent history
   const bestIdByMode = useMemo(() => getBestIdByMode(history), [history]);
   const modeBests = useMemo(() => {
-    const map = new Map<string, { modeLabel: string; kpm: number }>();
+    const map = new Map<string, { modeLabel: string; kpm: number; wpm: number }>();
     for (const [key, best] of Object.entries(bests)) {
       const sep = key.indexOf(':');
       if (sep === -1) continue;
@@ -218,13 +219,17 @@ export function HistoryModal({
       if (!modeLabel) continue;
       const existing = map.get(modeLabel);
       if (!existing || best.kpm > existing.kpm) {
-        map.set(modeLabel, { modeLabel, kpm: best.kpm });
+        map.set(modeLabel, {
+          modeLabel,
+          kpm: best.kpm,
+          wpm: best.wpm,
+        });
       }
     }
     for (const item of history) {
       const existing = map.get(item.modeLabel);
       if (!existing || item.kpm > existing.kpm) {
-        map.set(item.modeLabel, { modeLabel: item.modeLabel, kpm: item.kpm });
+        map.set(item.modeLabel, { modeLabel: item.modeLabel, kpm: item.kpm, wpm: item.wpm });
       }
     }
     return Array.from(map.values()).sort(
@@ -422,22 +427,26 @@ export function HistoryModal({
 
                   <div className="summary-metric">
                     <span className="summary-label">
-                      {language === 'en' ? 'Best WPM' : '最高 WPM'}
+                      {language === 'en' ? 'Best speed' : '最高速度'}
                     </span>
                     <span className="summary-value">
-                      {profileStats.bestWpm > 0 ? profileStats.bestWpm : '-'}
+                      {profileStats.bestKpm > 0 ? profileStats.bestKpm : '-'}
+                      {profileStats.bestKpm > 0 && <span className="summary-unit">KPM</span>}
                     </span>
                     <span className="summary-sub">
-                      {profileStats.bestKpm > 0 ? `${profileStats.bestKpm} KPM` : '-'}
+                      {profileStats.bestWpm > 0 ? `${profileStats.bestWpm} WPM` : '-'}
                     </span>
                   </div>
 
                   <div className="summary-metric">
                     <span className="summary-label">
-                      {language === 'en' ? 'Avg WPM' : '平均 WPM'}
+                      {language === 'en' ? 'Avg speed' : '平均速度'}
                     </span>
-                    <span className="summary-value">{avgWpm > 0 ? avgWpm : '-'}</span>
-                    <span className="summary-sub">{avgKpm > 0 ? `${avgKpm} KPM` : '-'}</span>
+                    <span className="summary-value">
+                      {avgKpm > 0 ? avgKpm : '-'}
+                      {avgKpm > 0 && <span className="summary-unit">KPM</span>}
+                    </span>
+                    <span className="summary-sub">{avgWpm > 0 ? `${avgWpm} WPM` : '-'}</span>
                   </div>
 
                   <div className="summary-metric">
@@ -463,7 +472,7 @@ export function HistoryModal({
               {modeBests.length > 0 && (
                 <div className="history-mode-bests-section">
                   <span className="summary-label">
-                    {language === 'en' ? 'Best KPM by mode' : 'モード別ベスト KPM'}
+                    {language === 'en' ? 'Best by mode' : 'モード別ベスト'}
                   </span>
                   <div className="mode-bests-grid" data-mode-bests="true">
                     {modeBests.map((entry) => (
@@ -471,12 +480,19 @@ export function HistoryModal({
                         <span className="mode-best-name">
                           {formatModeLabel(entry.modeLabel, language)}
                         </span>
-                        <span className="mode-best-kpm">{entry.kpm}</span>
+                        <span className="mode-best-kpm">
+                          {entry.kpm}
+                          <span className="mode-best-unit">KPM</span>
+                        </span>
+                        <span className="mode-best-wpm">{entry.wpm} WPM</span>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
+
+              <SpeedTrendChart history={history} language={language} />
+              <CategoryBreakdownTable history={history} language={language} />
             </>
           ) : tab === 'history' && history.length === 0 ? (
             <div className="editorial-empty">{t.historyEmpty}</div>

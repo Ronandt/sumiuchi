@@ -2673,15 +2673,123 @@ button:focus-visible {
   line-height: 1.15;
 }
 
+.mode-best-unit,
+.summary-unit {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 4px;
+  letter-spacing: 0.03em;
+}
+
+.mode-best-wpm {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.profile-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.profile-chart-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.profile-filter-btn {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.profile-filter-btn:hover {
+  color: var(--text-primary);
+}
+
+.profile-filter-btn.active {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.profile-chart-readout {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+  gap: 10px;
+  min-height: 1.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-readout-strong {
+  color: var(--text-primary);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.profile-readout-muted {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.profile-readout-cat {
+  font-family: var(--font-sans);
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-trend-svg {
+  cursor: crosshair;
+}
+
+.profile-cat-table {
+  min-width: 440px;
+}
+
+.profile-cat-table th,
+.profile-cat-table td {
+  white-space: nowrap;
+}
+
 .history-drawer-row td {
   padding: 0;
   border-bottom: 1px solid var(--border);
+  /*stop long drawer lines from recalculating the 8 column widths above*/
+  max-width: 0;
 }
 
 /*quiet indented list under the row, aligned under the disclosure triangle*/
 .history-drawer {
   margin: 0 0 14px 12px;
-  padding: 2px 0 0 16px;
+  padding: 2px 12px 0 16px;
   border-left: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   display: flex;
   flex-direction: column;
@@ -2807,15 +2915,6 @@ button:focus-visible {
   padding-top: max(20px, calc((100vh - min(86vh, 760px)) / 2));
 }
 
-/*make the profile dialog lower cuz it's too high*/
-.modal-backdrop:has(.history-modal-card) {
-  padding-top: max(20px, 18vh);
-}
-
-.history-modal-card {
-  max-height: min(760px, calc(82vh - 20px));
-}
-
 .modal-card {
   width: 100%;
   max-width: 660px;
@@ -2845,6 +2944,7 @@ button:focus-visible {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 20px 24px 22px;
   display: flex;
   flex-direction: column;

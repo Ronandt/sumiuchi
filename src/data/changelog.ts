@@ -11,6 +11,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-03',
     items: {
       en: [
+        'Added speed-over-time trend chart and per-category breakdown (with KPM & WPM) in Profile.',
         'Much better readings for imported books and text (台詞, 明後日, 所謂 and ~600 more).',
         'Run history now keeps your last 500 runs.',
         'XP gained and level-ups now flash in the header after each run.',
@@ -18,6 +19,7 @@ export const CHANGELOG: ChangelogEntry[] = [
         'Major code refactor and bug fixes.',
       ],
       ja: [
+        'プロフィールに速度推移グラフとカテゴリー別統計（KPM・WPM併記）を追加。',
         '取り込んだ本・テキストの読みを大幅に改善（台詞、明後日、所謂など約600語）。',
         '履歴の保存上限を500件に拡大。',
         'ラン後にヘッダーへ獲得XPとレベルアップを表示。',
