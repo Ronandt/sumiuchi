@@ -11,10 +11,10 @@ export function useFocusMode(enabled: boolean, overlayOpen: boolean) {
   }, []);
 
   const enter = useCallback(() => {
-    if (!enabled) return;
+    if (!enabled || overlayOpen) return;
     originRef.current = null;
     setActive(true);
-  }, [enabled]);
+  }, [enabled, overlayOpen]);
 
   useEffect(() => {
     if (!enabled || overlayOpen) exit();

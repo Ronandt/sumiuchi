@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
 
@@ -85,6 +85,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => cleanup());
+afterAll(() => vi.unstubAllGlobals());
 
 describe('App flows', () => {
   it('finishes a custom-text run: results, history and xp are recorded', async () => {
@@ -159,5 +160,53 @@ describe('App flows', () => {
     });
     expect(document.querySelector('[data-seg-state="done"], [data-seg-state="typed"]')).toBeNull();
     expect(JSON.parse(localStorage.getItem('sumiuchi_history_v1') ?? '[]')).toHaveLength(0);
+  });
+
+  it('toggling punctuation off applies immediately to the first sentence', async () => {
+    seed({ text: 'ねこがすき。' });
+    render(<App />);
+    await waitFor(() => expect(currentLine()).toBe('ねこがすき。'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const punctGroup = document.querySelector('[data-setting-toggle="includePunctuation"]')!;
+    fireEvent.click(punctGroup.querySelectorAll('button')[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+
+    await typeLine('ねこがすき');
+    await screen.findByRole('button', { name: /Retry/ });
+  });
+
+  it('keeps the chosen book start sentence when switching tabs in Custom modal', async () => {
+    seed({ book: { position: 0, perSession: 2 } });
+    render(<App />);
+    await waitFor(() => expect(currentLine()).toBe('あいう'));
+
+    fireEvent.click(screen.getByTitle(/テスト本/));
+    const start = await screen.findByLabelText('Start from sentence');
+    fireEvent.change(start, { target: { value: '4' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Text' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'EPUB' }));
+
+    expect((await screen.findByLabelText('Start from sentence') as HTMLInputElement).value).toBe('4');
+  });
+
+  it('book endless run continues into the next slice without rewinding the bookmark', async () => {
+    seed({ book: { position: 0, perSession: 2 } });
+    localStorage.setItem(
+      'sumiuchi_session_v1',
+      JSON.stringify({ category: 'custom', lastSentenceCategory: 'everyday', mode: { type: 'endless' } })
+    );
+    render(<App />);
+    await waitFor(() => expect(currentLine()).toBe('あいう'));
+
+    await typeLine('あいう');
+    await waitFor(() => expect(currentLine()).toBe('かきく'));
+    await typeLine('かきく');
+    await waitFor(() => expect(currentLine()).toBe('さしす'));
+    await typeLine('さしす');
+    await waitFor(() => expect(currentLine()).toBe('たちつ'));
+
+    expect(localStorage.getItem('sumiuchi_book_position_v1')).toBe('3');
   });
 });

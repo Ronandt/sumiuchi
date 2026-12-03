@@ -95,12 +95,11 @@ export function EpubFilterControls({ options, setOptions, isEn, t }: Readonly<Co
   const [minInput, setMinInput] = useState(String(options.minLength));
   const [maxInput, setMaxInput] = useState(String(options.maxLength));
 
-  const commitMin = (min: number) =>
-    setOptions((o) => {
-      const nextMax = Math.max(o.maxLength, Math.min(MAX_LEN, min + LEN_GAP));
-      if (nextMax !== o.maxLength) setMaxInput(String(nextMax));
-      return { ...o, minLength: min, maxLength: nextMax };
-    });
+  const commitMin = (min: number) => {
+    const nextMax = Math.max(options.maxLength, Math.min(MAX_LEN, min + LEN_GAP));
+    if (nextMax !== options.maxLength) setMaxInput(String(nextMax));
+    setOptions((o) => ({ ...o, minLength: min, maxLength: Math.max(o.maxLength, nextMax) }));
+  };
 
   return (
     <>

@@ -155,10 +155,17 @@ async function main() {
     }
   }
 
+  //--manual-only adds/updates entries; deleting a key needs a full JMdict rebuild
   for (const [word, kana] of Object.entries(MANUAL)) {
+    if (!isTypeableReading(kana)) {
+      throw new Error(`untypeable reading in word-readings.json: ${word} -> ${kana}`);
+    }
     if (framedReading(word, tokenizer) !== kana) {
       out[word] = kana;
       counts.manual++;
+    } else {
+      //hand-curated readings beat JMdict or stale overrides
+      delete out[word];
     }
   }
 

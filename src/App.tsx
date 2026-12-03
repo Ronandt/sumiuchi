@@ -62,10 +62,10 @@ export default function App() {
   const [lastSentenceCategory, setLastSentenceCategory] = useState<CategoryId>(boot.lastSentenceCategory);
   const [mode, setMode] = useState<SessionMode>(boot.mode);
   //modes to restore when switching between sentence categories and words
-  const lastModes = useRef<{ sentence: SessionMode | null; words: SessionMode | null }>({
+  const lastModesRef = useRef<{ sentence: SessionMode | null; words: SessionMode | null }>({
     sentence: boot.category !== 'words' ? boot.mode : null,
     words: boot.category === 'words' ? boot.mode : null,
-  }).current;
+  });
 
   const [history, setHistory] = useState<RunResult[]>(() => loadHistory());
   const [bests, setBests] = useState<PersonalBestsMap>(() => loadPersonalBests());
@@ -87,9 +87,9 @@ export default function App() {
   const overlayOpen = modalOpen || showDisplayPopover;
   const focus = useFocusMode(settings.focusMode, overlayOpen);
 
-  //background loads (saved book, rebuilt readings) start a custom run only if nothing is underway
-  const [sourceReady, setSourceReady] = useState<SourceReady | null>(null);
-  const custom = useCustomSource(setSourceReady);
+  //background loads (saved book, rebuilt readings) start a custom run synchronously in the same batch
+  const onCustomReadyRef = useRef<(ready: SourceReady) => void>(() => {});
+  const custom = useCustomSource((ready) => onCustomReadyRef.current(ready));
   const isHydratingBook = custom.hydrating && category === 'custom';
 
   const run = useRunSession(
@@ -98,6 +98,8 @@ export default function App() {
       category,
       mode,
       customSentences: custom.sentences,
+      customOrder: custom.hasActiveBook ? 'sequential' : settings.customOrder,
+      drawBookContinuation: custom.drawBookContinuation,
       isBlocked: () => isHydratingBook,
       onLineComplete: custom.recordProgress,
       onTyping: focus.enter,
@@ -147,60 +149,60 @@ export default function App() {
   }, [category, lastSentenceCategory, mode]);
 
   const resetSession = (
-      nextCategory: CategoryId = category,
-      nextMode: SessionMode = mode,
-      {
-        includePunctuation = settings.includePunctuation,
-        customSentences = custom.sentences,
-        wordLevel = settings.wordLevel,
-        customOrder = settings.customOrder,
-      }: {
-        includePunctuation?: boolean;
-        customSentences?: SentenceItem[];
-        wordLevel?: WordLevel;
-        customOrder?: UserSettings['customOrder'];
-      } = {}
-    ) => {
-      //bank chars from aborted mid-run restarts without affecting run count/bests
-      const aborted = run.abortedChars();
-      if (aborted > 0) profile.recordAbortedChars(aborted);
-      nextMode = normalizeModeForCategory(nextCategory, nextMode);
-      const bookDraw = nextCategory === 'custom' ? custom.drawBookSession() : null;
-      const sameCategory = nextCategory === category;
-      const queue = buildQueue(nextCategory, bookDraw ?? customSentences, {
-        includePunctuation,
-        wordLevel,
-        wordTotal: nextMode.type === 'words' ? nextMode.count : undefined,
-        recentLevels: sameCategory ? run.recentLevels() : undefined,
-        mixCustomIntoAll: settings.mixCustomIntoAll,
-        customOrder: custom.isBookActive() ? 'sequential' : customOrder,
-      });
-      setCategory(nextCategory);
-      if (SENTENCE_CATEGORIES.includes(nextCategory)) setLastSentenceCategory(nextCategory);
-      setMode(nextMode);
-      run.beginRun(queue, {
-        recentLevels: sameCategory ? [...run.recentLevels(), queue[0].difficulty].slice(-2) : [queue[0].difficulty],
-      });
+    nextCategory: CategoryId = category,
+    nextMode: SessionMode = mode,
+    {
+      includePunctuation = settings.includePunctuation,
+      customSentences = custom.sentences,
+      wordLevel = settings.wordLevel,
+      customOrder = settings.customOrder,
+    }: {
+      includePunctuation?: boolean;
+      customSentences?: SentenceItem[];
+      wordLevel?: WordLevel;
+      customOrder?: UserSettings['customOrder'];
+    } = {}
+  ) => {
+    //bank chars from aborted mid-run restarts without affecting run count/bests
+    const aborted = run.abortedChars();
+    if (aborted > 0) profile.recordAbortedChars(aborted);
+    nextMode = normalizeModeForCategory(nextCategory, nextMode);
+    const bookDraw = nextCategory === 'custom' ? custom.drawBookSession() : null;
+    const sameCategory = nextCategory === category;
+    const queue = buildQueue(nextCategory, bookDraw ?? customSentences, {
+      includePunctuation,
+      wordLevel,
+      wordTotal: nextMode.type === 'words' ? nextMode.count : undefined,
+      recentLevels: sameCategory ? run.recentLevels() : undefined,
+      mixCustomIntoAll: settings.mixCustomIntoAll,
+      customOrder: custom.isBookActive() ? 'sequential' : customOrder,
+      loopShort: !custom.isBookActive(),
+    });
+    setCategory(nextCategory);
+    if (SENTENCE_CATEGORIES.includes(nextCategory)) setLastSentenceCategory(nextCategory);
+    setMode(nextMode);
+    run.beginRun(queue, {
+      includePunctuation,
+      recentLevels: sameCategory ? [...run.recentLevels(), queue[0].difficulty].slice(-2) : [queue[0].difficulty],
+    });
   };
 
-  //a background load finished: start a custom run with it, but never interrupt one underway
-  useEffect(() => {
-    if (!sourceReady) return;
-    setSourceReady(null);
+  onCustomReadyRef.current = (ready) => {
     if (category !== 'custom' || !run.isIdle()) return;
-    if (sourceReady.sentences.length === 0) {
+    if (ready.sentences.length === 0) {
       resetSession(lastSentenceCategory);
       return;
     }
     run.beginRun(
-      buildQueue('custom', sourceReady.sentences, {
+      buildQueue('custom', ready.sentences, {
         includePunctuation: settings.includePunctuation,
         wordLevel: settings.wordLevel,
         mixCustomIntoAll: settings.mixCustomIntoAll,
-        customOrder: sourceReady.source === 'book' ? 'sequential' : settings.customOrder,
+        customOrder: ready.source === 'book' ? 'sequential' : settings.customOrder,
+        loopShort: ready.source !== 'book',
       })
     );
-  }, [sourceReady, category, lastSentenceCategory, settings, run, resetSession]);
+  };
 
   //swap in the full pack once it loads, keeping the line on screen
   const isRetryQueue = run.isRetryQueue;
@@ -300,6 +302,7 @@ export default function App() {
   const handleSelectCategory = (cat: CategoryId) => {
     const wasWords = category === 'words';
     const isWords = cat === 'words';
+    const lastModes = lastModesRef.current;
     let nextMode = mode;
     if (isWords && !wasWords) {
       if (category !== 'custom') lastModes.sentence = mode;
@@ -317,8 +320,8 @@ export default function App() {
   };
 
   const handleSelectMode = (nextMode: SessionMode) => {
-    if (category === 'words') lastModes.words = nextMode;
-    else if (category !== 'custom') lastModes.sentence = nextMode;
+    if (category === 'words') lastModesRef.current.words = nextMode;
+    else if (category !== 'custom') lastModesRef.current.sentence = nextMode;
     resetSession(category, nextMode);
   };
 

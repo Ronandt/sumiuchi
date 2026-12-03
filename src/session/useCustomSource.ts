@@ -96,6 +96,14 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     return mutationRef.current;
   }, []);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   //parsed cache missing (quota/older save) means kanji lines were skipped, so rebuild their readings
   const rebuildReadings = useCallback(() => {
     if (activeBookRef.current || getSavedCustomSourceHint() === 'book' || loadCustomSentences()) return;
@@ -103,7 +111,7 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     if (!raw || !customTextNeedsReadings(raw)) return;
     parseCustomTextAsync(raw)
       .then((items) => {
-        if (items.length === 0 || activeBookRef.current || loadCustomText() !== raw) return;
+        if (!mountedRef.current || items.length === 0 || activeBookRef.current || loadCustomText() !== raw) return;
         setSentences(items);
         saveCustomSentences(items);
         onReadyRef.current({ source: 'text', sentences: items });
@@ -175,6 +183,13 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     const drawn = sessionSentences(book);
     setSentences(drawn);
     return drawn;
+  }, []);
+
+  //next slice after the queue's last book line so timed/endless runs advance instead of looping
+  const drawBookContinuation = useCallback((afterIndex: number | null): SentenceItem[] | null => {
+    const book = activeBookRef.current;
+    if (!book) return null;
+    return sessionSentences(book, Math.random, afterIndex !== null ? afterIndex + 1 : book.position);
   }, []);
 
   const recordProgress = useCallback((sentence: SentenceItem) => {
@@ -278,6 +293,7 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     savedBookInfo,
     isBookActive: () => activeBookRef.current !== null,
     drawBookSession,
+    drawBookContinuation,
     recordProgress,
     applyText,
     applyBook,

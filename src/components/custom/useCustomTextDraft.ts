@@ -32,20 +32,23 @@ export function useCustomTextDraft(
   }, [closing]);
 
   const setRawText = (text: string) => {
+    tokenRef.current++;
     setRawTextState(text);
     setError(null);
-    if (stage) {
-      tokenRef.current++;
-      setStage(null);
-    }
+    if (stage) setStage(null);
   };
 
   const loadFile = async (file: File | null | undefined) => {
     if (!file) return;
+    const token = ++tokenRef.current;
+    setStage(null);
     setError(null);
     try {
-      setRawTextState(await file.text());
+      const text = await file.text();
+      if (token !== tokenRef.current) return;
+      setRawTextState(text);
     } catch {
+      if (token !== tokenRef.current) return;
       setError(isEn ? 'Could not read file.' : 'ファイルを読み込めませんでした。');
     }
   };
@@ -58,16 +61,16 @@ export function useCustomTextDraft(
       const ready = await parseCustomTextAsync(rawText, (s) => {
         if (token === tokenRef.current) setStage(s);
       });
-      setStage(null);
       if (token !== tokenRef.current) return;
+      setStage(null);
       if (ready.length === 0) {
         setError(isEn ? 'No typeable Japanese text was found.' : '入力できる日本語の文が見つかりませんでした。');
         return;
       }
       onApply(rawText, ready);
     } catch (err) {
-      setStage(null);
       if (token !== tokenRef.current) return;
+      setStage(null);
       console.error(err);
       setError(
         isEn

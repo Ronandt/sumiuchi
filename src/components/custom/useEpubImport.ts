@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   importEpubFile,
-  type EpubImportOptions,
+  type EpubExtractOptions,
   type EpubImportResult,
   type EpubImportStage,
 } from '../../utils/epubImporter';
 
-type Filters = Pick<EpubImportOptions, 'minLength' | 'maxLength' | 'skipAteji'>;
-
 //parses the picked epub, re-running (debounced) when the file or extraction filters change.
 //order / session size don't change which sentences exist, so they're not inputs here
-export function useEpubImport(isEn: boolean, { minLength, maxLength, skipAteji }: Filters) {
+export function useEpubImport(isEn: boolean, { minLength, maxLength, skipAteji }: EpubExtractOptions) {
   const [file, setFile] = useState<File | null>(null);
   const [stage, setStage] = useState<EpubImportStage | null>(null);
   const [result, setResult] = useState<EpubImportResult | null>(null);

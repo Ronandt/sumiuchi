@@ -105,6 +105,8 @@ export interface QueueOptions {
   recentLevels?: number[];
   mixCustomIntoAll?: boolean;
   customOrder?: UserSettings['customOrder'];
+  //saved books draw their own continuation slices, so don't loop a single session draw onto itself
+  loopShort?: boolean;
 }
 
 export function buildQueue(
@@ -117,6 +119,7 @@ export function buildQueue(
     recentLevels,
     mixCustomIntoAll = false,
     customOrder = 'sequential',
+    loopShort = true,
   }: QueueOptions
 ): SentenceItem[] {
   if (category === 'words') {
@@ -134,6 +137,7 @@ export function buildQueue(
   }
   if (category === 'custom') {
     const ordered = customOrder === 'shuffled' ? shuffleList(pool) : pool;
+    if (!loopShort) return ordered;
     //loop if short so timed/endless runs don't starve
     const out: SentenceItem[] = [];
     while (out.length < Math.max(ordered.length, 25)) {

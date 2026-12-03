@@ -12,6 +12,7 @@ import type {
 import {
   clearPendingRomaji,
   createEngineState,
+  normalizeKana,
   processImeInput,
   processKanaKeystroke,
   processKeystroke,
@@ -20,6 +21,7 @@ import { shouldShowFurigana } from '../engine/furigana';
 import { alignToActiveKana } from '../engine/textAlignment';
 import { playKeyClick, playMistype, playSentenceComplete } from '../utils/sound';
 import { saveOnboarded } from '../utils/storage';
+import { bookIndexFromId } from '../utils/bookLibrary';
 import { useSessionTimer } from '../utils/useSessionTimer';
 import { buildQueue, isLastLine, shuffleForCategory } from './queue';
 import {
@@ -35,6 +37,9 @@ export interface RunSessionOptions {
   category: CategoryId;
   mode: SessionMode;
   customSentences: SentenceItem[];
+  customOrder?: UserSettings['customOrder'];
+  //returns the next sequential/shuffled book slice when topping up a book run, or null for text
+  drawBookContinuation?: (afterBookIndex: number | null) => SentenceItem[] | null;
   //true while input must be ignored (saved book still loading)
   isBlocked: () => boolean;
   onLineComplete: (sentence: SentenceItem) => void;
@@ -128,8 +133,15 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
   });
 
   const beginRun = useCallback(
-    (runQueue: SentenceItem[], { isRetry = false, recentLevels }: { isRetry?: boolean; recentLevels?: number[] } = {}) => {
-      const engine = createEngineState(runQueue[0], opts.current.settings.includePunctuation);
+    (
+      runQueue: SentenceItem[],
+      {
+        isRetry = false,
+        includePunctuation = opts.current.settings.includePunctuation,
+        recentLevels,
+      }: { isRetry?: boolean; includePunctuation?: boolean; recentLevels?: number[] } = {}
+    ) => {
+      const engine = createEngineState(runQueue[0], includePunctuation);
       finishedRef.current = false;
       finishedAtRef.current = 0;
       isRetryRef.current = isRetry;
@@ -163,20 +175,29 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
   }, [beginRun]);
 
   const advance = useCallback(() => {
-    const { category, mode, customSentences, settings } = opts.current;
+    const { category, mode, customSentences, customOrder, drawBookContinuation, settings } = opts.current;
     let current = queueRef.current;
     const nextIdx = queueIndexRef.current + 1;
     // word-count runs have an exact queue length, don't top them up
     if (mode.type !== 'words' && nextIdx >= current.length - 2) {
-      current = [
-        ...current,
-        ...buildQueue(category, customSentences, {
-          includePunctuation: settings.includePunctuation,
-          wordLevel: settings.wordLevel,
-          recentLevels: recentLevelsRef.current,
-          mixCustomIntoAll: settings.mixCustomIntoAll,
-        }),
-      ];
+      const bookContinuation =
+        category === 'custom'
+          ? drawBookContinuation?.(bookIndexFromId(current[current.length - 1]?.id ?? ''))
+          : null;
+      const validBookMore = bookContinuation?.filter(
+        (s) => normalizeKana(s.kana, settings.includePunctuation).length > 0
+      );
+      const more =
+        validBookMore && validBookMore.length > 0
+          ? validBookMore
+          : buildQueue(category, customSentences, {
+              includePunctuation: settings.includePunctuation,
+              wordLevel: settings.wordLevel,
+              recentLevels: recentLevelsRef.current,
+              mixCustomIntoAll: settings.mixCustomIntoAll,
+              customOrder: customOrder ?? settings.customOrder,
+            });
+      current = [...current, ...more];
       setQueueTo(current);
     }
     const next = current[nextIdx];

@@ -123,9 +123,13 @@ describe('readTokens overrides', () => {
   });
 });
 
+const TYPEABLE_HIRA_RE = /^[\u3041-\u308D\u308F\u3092-\u3094ー]+$/;
+
 //scripts/word-readings.json feeds both the corpus extractor and this table; keep them in agreement
 describe('shared word readings', () => {
   it.each(Object.entries(wordReadings))('%s → %s', (word, kana) => {
+    expect(kana).toMatch(TYPEABLE_HIRA_RE);
+    expect(read(word)).toBe(kana);
     expect(read(`それは${word}だった`)).toBe(`それは${kana}だった`);
   });
 });

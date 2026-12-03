@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { BookOrder } from '../../session/useCustomSource';
 import { toAsciiDigits } from './EpubControls';
 
@@ -14,6 +14,8 @@ interface SavedBookPanelProps {
   book: SavedBookSummary;
   //order picked in the draw controls below (may differ from the saved one)
   order: BookOrder;
+  startInput: string;
+  onStartInputChange: (value: string) => void;
   isEn: boolean;
   drawControls: ReactNode;
   getBookSentence?: (index: number) => string | null;
@@ -26,6 +28,8 @@ interface SavedBookPanelProps {
 export function SavedBookPanel({
   book,
   order,
+  startInput,
+  onStartInputChange,
   isEn,
   drawControls,
   getBookSentence,
@@ -33,9 +37,6 @@ export function SavedBookPanel({
   onDelete,
 }: Readonly<SavedBookPanelProps>) {
   const { position, total } = book;
-  const [startInput, setStartInput] = useState(String(position + 1));
-  //the book can finish loading after the modal opens
-  useEffect(() => setStartInput(String(position + 1)), [position]);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const parsed = Number(startInput);
@@ -59,8 +60,8 @@ export function SavedBookPanel({
                 className="epub-num-input epub-start-input"
                 aria-label={isEn ? 'Start from sentence' : '開始する文'}
                 value={startInput}
-                onChange={(e) => setStartInput(toAsciiDigits(e.target.value))}
-                onBlur={() => setStartInput(String(startIndex + 1))}
+                onChange={(e) => onStartInputChange(toAsciiDigits(e.target.value))}
+                onBlur={() => onStartInputChange(String(startIndex + 1))}
               />
               {isEn ? `of ${total} · ${startNote}` : `文目から${startNote}（全${total}文）`}
             </span>
@@ -70,7 +71,7 @@ export function SavedBookPanel({
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
-                setStartInput(String(Math.min(total, Math.floor(frac * total) + 1)));
+                onStartInputChange(String(Math.min(total, Math.floor(frac * total) + 1)));
               }}
             >
               <div className="epub-progress-fill" style={{ width: `${(startIndex / Math.max(1, total)) * 100}%` }} />

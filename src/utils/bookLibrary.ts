@@ -215,7 +215,11 @@ export function bookIndexFromId(id: string): number | null {
 }
 
 // sequential picks up from saved position (wrapping at the end) and shuffled draws fresh
-export function sessionSentences(book: SavedBook, random: () => number = Math.random): SentenceItem[] {
+export function sessionSentences(
+  book: SavedBook,
+  random: () => number = Math.random,
+  startAt: number = book.position
+): SentenceItem[] {
   const total = book.sentences.length;
   const count = book.perSession > 0 ? Math.min(book.perSession, total) : total;
   if (book.order === 'shuffled') {
@@ -226,7 +230,7 @@ export function sessionSentences(book: SavedBook, random: () => number = Math.ra
     }
     return indices.slice(0, count).map((i) => toSentenceItem(book, i));
   }
-  const start = ((book.position % total) + total) % total;
+  const start = ((startAt % total) + total) % total;
   return Array.from({ length: count }, (_, k) => toSentenceItem(book, (start + k) % total));
 }
 

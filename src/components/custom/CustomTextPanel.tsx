@@ -23,7 +23,11 @@ export function CustomTextPanel({
         autoFocus
       />
 
-      {draft.error && <div className="epub-error">{draft.error}</div>}
+      {draft.error && (
+        <div className="epub-error" role="alert">
+          {draft.error}
+        </div>
+      )}
 
       {preview.length > 0 && (
         <div className="editorial-preview">

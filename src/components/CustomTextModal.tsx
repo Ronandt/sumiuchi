@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { SentenceItem } from '../types';
 import type { EpubImportOptions, EpubImportResult } from '../utils/epubImporter';
 import { getUiCopy, type UiLanguage } from '../utils/i18n';
@@ -72,6 +72,11 @@ export function CustomTextModal({
     skipAteji: true,
   });
   const epub = useEpubImport(isEn, epubOptions);
+  const [startInput, setStartInput] = useState(String((savedBook?.position ?? 0) + 1));
+  //sync when the book finishes loading or its bookmark moves while the modal is open
+  useEffect(() => {
+    if (savedBook) setStartInput(String(savedBook.position + 1));
+  }, [savedBook?.position]);
 
   //show the saved book until a new file is dropped
   const continuing = Boolean(savedBook) && !epub.file;
@@ -155,6 +160,8 @@ export function CustomTextModal({
                     <SavedBookPanel
                       book={savedBook}
                       order={epubOptions.order}
+                      startInput={startInput}
+                      onStartInputChange={setStartInput}
                       isEn={isEn}
                       drawControls={drawControls}
                       getBookSentence={getBookSentence}
