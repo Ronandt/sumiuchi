@@ -130,20 +130,38 @@ export function saveBook(
 ): Promise<boolean> {
   const { writePosition = true } = options;
   //write initial position synchronously before async IDB work so in-flight typing progress is never clobbered
+  let previousPosition: string | null = null;
+  let writtenPosition: string | null = null;
   if (writePosition) {
     try {
-      localStorage.setItem(POSITION_KEY, String(book.position));
+      previousPosition = localStorage.getItem(POSITION_KEY);
+      writtenPosition = String(book.position);
+      localStorage.setItem(POSITION_KEY, writtenPosition);
     } catch {
-      //ignore storage errors
+      writtenPosition = null;
     }
   }
   const stamped: SavedBook = { ...book, savedAt: nextSavedAt() };
   return enqueueBookOp(async () => {
+    let ok = false;
     try {
-      return await activeStore.set(stamped);
+      ok = await activeStore.set(stamped);
     } catch {
-      return false;
+      ok = false;
     }
+    if (!ok && writtenPosition !== null) {
+      //the previously stored book is still the one on disk: give it back its own position,
+      //unless typing progress has moved POSITION_KEY on since we wrote it
+      try {
+        if (localStorage.getItem(POSITION_KEY) === writtenPosition) {
+          if (previousPosition === null) localStorage.removeItem(POSITION_KEY);
+          else localStorage.setItem(POSITION_KEY, previousPosition);
+        }
+      } catch {
+        //ignore storage errors
+      }
+    }
+    return ok;
   });
 }
 

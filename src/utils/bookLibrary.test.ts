@@ -26,6 +26,7 @@ import {
   type BookStore,
 } from './bookStore';
 
+const POSITION_KEY = 'sumiuchi_book_position_v1';
 const store = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
   value: {
@@ -410,5 +411,58 @@ describe('BookStore migration & fallback', () => {
         configurable: true,
       });
     }
+  });
+});
+
+describe('saveBook position rollback on failure', () => {
+  const failingStore: BookStore = {
+    get: async () => null,
+    set: async () => false,
+    delete: async () => {},
+  };
+
+  beforeEach(() => store.clear());
+  afterEach(() => resetBookStore());
+
+  it('restores the previous book position when the new book cannot be stored', async () => {
+    const backing = createMemoryBookStore();
+    setBookStore(backing);
+    const bookA = createBook('A', sentences, 'sequential', 0);
+    await saveBook(bookA);
+    advanceBookPosition(4, sentences.length);
+
+    setBookStore({ ...failingStore, get: () => backing.get() });
+    const ok = await saveBook(createBook('B', sentences, 'sequential', 0));
+    expect(ok).toBe(false);
+
+    const loaded = await loadBook();
+    expect(loaded?.title).toBe('A');
+    expect(loaded?.position).toBe(5);
+  });
+
+  it('removes the position when nothing was stored before a failed save', async () => {
+    setBookStore(failingStore);
+    expect(await saveBook(createBook('B', sentences, 'sequential', 0))).toBe(false);
+    expect(store.has(POSITION_KEY)).toBe(false);
+  });
+
+  it('keeps typing progress made while the failed save was in flight', async () => {
+    let release: (ok: boolean) => void = () => {};
+    const started = new Promise<void>((resolveStarted) => {
+      setBookStore({
+        ...failingStore,
+        set: () =>
+          new Promise<boolean>((r) => {
+            release = r;
+            resolveStarted();
+          }),
+      });
+    });
+    const pending = saveBook(createBook('B', sentences, 'sequential', 0));
+    advanceBookPosition(2, sentences.length);
+    await started;
+    release(false);
+    expect(await pending).toBe(false);
+    expect(store.get(POSITION_KEY)).toBe('3');
   });
 });
