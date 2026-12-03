@@ -7,6 +7,7 @@ import {
   deleteBook,
   getSavedCustomSourceHint,
   loadBook,
+  loadBookWithStatus,
   resetBookPosition,
   saveBook,
   saveCustomSource,
@@ -249,6 +250,11 @@ export default function App() {
   const savedBookRef = useRef<SavedBook | null>(null);
   const bookMutationRef = useRef(0);
   const [savedBookInfo, setSavedBookInfo] = useState<ReturnType<typeof describeBook>>(null);
+  const [isHydratingBook, setIsHydratingBook] = useState<boolean>(
+    () => initialBoot.sourceHint === 'book' && initialBoot.session.category === 'custom'
+  );
+  const isHydratingBookRef = useRef<boolean>(isHydratingBook);
+  isHydratingBookRef.current = isHydratingBook;
   const [customSentences, setCustomSentences] = useState<SentenceItem[]>(() => {
     if (initialBoot.sourceHint === 'book') return [];
     const cached = loadCustomSentences();
@@ -570,8 +576,46 @@ export default function App() {
     let active = true;
     const mutationAtStart = bookMutationRef.current;
 
-    loadBook().then((loaded) => {
+    const fallbackToTextOrCategory = (allowRebuild: boolean) => {
+      const cached = loadCustomSentences();
+      const saved = loadCustomText();
+      const textSents = cached ?? (saved ? parseCustomText(saved) : []);
+      setCustomSentences(textSents);
+      if (allowRebuild && !cached) rebuildCustomReadings();
+      if (categoryRef.current === 'custom' && !startedAtRef.current && !finishedRef.current) {
+        if (textSents.length > 0) {
+          const curSettings = settingsRef.current;
+          const freshQueue = buildQueue(
+            'custom',
+            textSents,
+            curSettings.includePunctuation,
+            curSettings.wordLevel,
+            undefined,
+            undefined,
+            undefined,
+            curSettings.mixCustomIntoAll,
+            curSettings.customOrder
+          );
+          beginRun(freshQueue, curSettings.includePunctuation, false);
+        } else {
+          resetSessionRef.current(lastSentenceCategoryRef.current);
+        }
+      }
+    };
+
+    loadBookWithStatus().then((result) => {
       if (!active || bookMutationRef.current !== mutationAtStart) return;
+      setIsHydratingBook(false);
+
+      if (!result.ok) {
+        //transient read error: leave SOURCE_KEY untouched so a later reload can recover the saved book
+        if (getSavedCustomSourceHint() === 'book') {
+          fallbackToTextOrCategory(false);
+        }
+        return;
+      }
+
+      const loaded = result.book;
       savedBookRef.current = loaded;
       setSavedBookInfo(describeBook(loaded));
 
@@ -597,31 +641,9 @@ export default function App() {
           beginRun(freshQueue, curSettings.includePunctuation, false);
         }
       } else {
+        //only deactivate the book source when the store confirms no book exists
         saveCustomSource('text');
-        const cached = loadCustomSentences();
-        const saved = loadCustomText();
-        const textSents = cached ?? (saved ? parseCustomText(saved) : []);
-        setCustomSentences(textSents);
-        if (!cached) rebuildCustomReadings();
-        if (categoryRef.current === 'custom' && !startedAtRef.current && !finishedRef.current) {
-          if (textSents.length > 0) {
-            const curSettings = settingsRef.current;
-            const freshQueue = buildQueue(
-              'custom',
-              textSents,
-              curSettings.includePunctuation,
-              curSettings.wordLevel,
-              undefined,
-              undefined,
-              undefined,
-              curSettings.mixCustomIntoAll,
-              curSettings.customOrder
-            );
-            beginRun(freshQueue, curSettings.includePunctuation, false);
-          } else {
-            resetSessionRef.current(lastSentenceCategoryRef.current);
-          }
-        }
+        fallbackToTextOrCategory(true);
       }
     });
 
@@ -805,7 +827,7 @@ export default function App() {
   }, [settings.inputMode, showCustomModal, showHistoryModal, showInfoModal, showChangelogModal]);
 
   const handleImeStart = useCallback(() => {
-    if (runResult || finishedRef.current) return;
+    if (runResult || finishedRef.current || isHydratingBookRef.current) return;
     if (!startedAtRef.current) {
       startedAtRef.current = Date.now();
       setHasStarted(true);
@@ -873,7 +895,7 @@ export default function App() {
 
   const handleImeCommit = useCallback(
     (committedText: string) => {
-      if (runResult || finishedRef.current || !committedText) return;
+      if (runResult || finishedRef.current || isHydratingBookRef.current || !committedText) return;
       handleImeStart();
 
       const prevEngine = engineStateRef.current;
@@ -978,7 +1000,7 @@ export default function App() {
 
   const handleRomajiKey = useCallback(
     (key: string) => {
-      if (runResult || finishedRef.current) return;
+      if (runResult || finishedRef.current || isHydratingBookRef.current) return;
 
       if (/^[\x20-\x7E]$/.test(key) && imeWarning) {
         setImeWarning(false);
@@ -1033,7 +1055,7 @@ export default function App() {
 
   const handleKanaKey = useCallback(
     (code: string, shiftKey: boolean, rawKey: string) => {
-      if (runResult || finishedRef.current) return;
+      if (runResult || finishedRef.current || isHydratingBookRef.current) return;
 
       if (imeWarning) {
         setImeWarning(false);
@@ -1109,6 +1131,8 @@ export default function App() {
         }
         return;
       }
+
+      if (isHydratingBook) return;
 
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
@@ -1207,6 +1231,7 @@ export default function App() {
     showInfoModal,
     showChangelogModal,
     showDisplayPopover,
+    isHydratingBook,
     runResult,
     mode.type,
     hasStarted,
@@ -1252,6 +1277,7 @@ export default function App() {
   };
 
   const handleSelectCategory = (cat: CategoryId) => {
+    if (cat !== 'custom') setIsHydratingBook(false);
     const leavingWords = category === 'words' && cat !== 'words';
     const enteringWords = category !== 'words' && cat === 'words';
     const enteringCustom = category !== 'custom' && cat === 'custom';
@@ -1292,6 +1318,7 @@ export default function App() {
 
   const handleSelectCustomOrder = (order: 'sequential' | 'shuffled') => {
     setSettings((prev) => ({ ...prev, customOrder: order }));
+    if (isHydratingBookRef.current) return;
     if (bookRef.current) {
       const prevBook = bookRef.current;
       const updated: SavedBook = { ...prevBook, order };
@@ -1306,6 +1333,7 @@ export default function App() {
 
   const handleApplyCustomText = (raw: string, parsed: SentenceItem[]) => {
     bookMutationRef.current += 1;
+    setIsHydratingBook(false);
     bookRef.current = null;
     saveCustomSource('text');
     setCustomRawText(raw);
@@ -1319,6 +1347,7 @@ export default function App() {
   const handleApplyBook = (result: EpubImportResult, options: EpubImportOptions) => {
     const book = createBook(result.title, result.sentences, options.order, options.maxSentences);
     bookMutationRef.current += 1;
+    setIsHydratingBook(false);
     //even if storage is blocked, this session still works in memory
     void saveBook(book);
     saveCustomSource('book');
@@ -1335,17 +1364,18 @@ export default function App() {
     drawSettings?: { order: SavedBook['order']; perSession: number }
   ) => {
     const mutation = ++bookMutationRef.current;
+    setIsHydratingBook(false);
     let book = bookRef.current ?? savedBookRef.current ?? (await loadBook());
     if (!book || bookMutationRef.current !== mutation) return;
+    if (fromStart) {
+      book = { ...book, position: 0 };
+      resetBookPosition();
+    }
     if (drawSettings) {
       const prevBook = book;
       book = { ...prevBook, order: drawSettings.order, perSession: drawSettings.perSession };
       void updateBookSettings(prevBook, drawSettings.order, drawSettings.perSession);
       setSettings((prev) => ({ ...prev, customOrder: drawSettings.order }));
-    }
-    if (fromStart) {
-      book = { ...book, position: 0 };
-      resetBookPosition();
     }
     bookRef.current = book;
     savedBookRef.current = book;
@@ -1357,6 +1387,7 @@ export default function App() {
 
   const handleDeleteBook = () => {
     bookMutationRef.current += 1;
+    setIsHydratingBook(false);
     void deleteBook();
     bookRef.current = null;
     savedBookRef.current = null;
@@ -1392,6 +1423,7 @@ export default function App() {
         valid[0].category && valid[0].category !== 'words' ? valid[0].category : 'custom';
       const nextMode: SessionMode = { type: 'sentences', count: valid.length };
 
+      setIsHydratingBook(false);
       setShowHistoryModal(false);
       setCategory(nextCategory);
       if (SENTENCE_CATEGORIES.includes(nextCategory)) {
@@ -1490,7 +1522,9 @@ export default function App() {
           setShowDisplayPopover(false);
           setShowInfoModal(true);
         }}
-        onRestart={() => resetSession()}
+        onRestart={() => {
+          if (!isHydratingBook) resetSession();
+        }}
       />
 
       <main className="app-main">
@@ -1506,6 +1540,14 @@ export default function App() {
             onRetrySentences={handleRetrySentences}
             onClearHistory={handleClearHistory}
           />
+        ) : isHydratingBook && category === 'custom' ? (
+          <section className="typing-stage" aria-busy="true">
+            <div className="stage-card">
+              <p className="editorial-empty" role="status">
+                {settings.language === 'en' ? 'Loading saved book…' : '保存した本を読み込み中…'}
+              </p>
+            </div>
+          </section>
         ) : (
           <TypingStage
             engineState={engineState}

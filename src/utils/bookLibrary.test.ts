@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SentenceItem } from '../types';
 import {
   advanceBookPosition,
@@ -7,6 +7,7 @@ import {
   deleteBook,
   getSavedCustomSourceHint,
   loadBook,
+  loadBookWithStatus,
   loadCustomSource,
   resetBookPosition,
   resetBookStore,
@@ -17,6 +18,7 @@ import {
   updateBookSettings,
 } from './bookLibrary';
 import {
+  createIdbBookStore,
   createLocalStorageBookStore,
   createMemoryBookStore,
   createMigratingBookStore,
@@ -191,5 +193,222 @@ describe('BookStore migration & fallback', () => {
     expect(await saveBook(createBook('新しい本', sentences, 'shuffled', 6))).toBe(true);
     expect(store.has(LEGACY_BOOK_KEY)).toBe(false);
     expect((await loadBook())?.title).toBe('新しい本');
+  });
+
+  it('keeps resetBookPosition(0) when updateBookSettings finishes asynchronously', async () => {
+    const backing = createMemoryBookStore();
+    let releaseSet: (() => void) | null = null;
+    let delayNextSet = false;
+    const slowStore: BookStore = {
+      get: () => backing.get(),
+      set: async (book) => {
+        if (delayNextSet) {
+          delayNextSet = false;
+          await new Promise<void>((resolve) => {
+            releaseSet = resolve;
+          });
+        }
+        return backing.set(book);
+      },
+      delete: () => backing.delete(),
+    };
+    setBookStore(slowStore);
+
+    await saveBook(createBook('本', sentences, 'sequential', 3));
+    advanceBookPosition(4, 10);
+    const loaded = (await loadBook())!;
+    expect(loaded.position).toBe(5);
+
+    delayNextSet = true;
+    const settingsPromise = updateBookSettings(loaded, 'shuffled', 6);
+    resetBookPosition();
+    await Promise.resolve();
+    releaseSet!();
+    await settingsPromise;
+
+    const reloaded = (await loadBook())!;
+    expect(reloaded.position).toBe(0);
+    expect(reloaded.order).toBe('shuffled');
+    expect(reloaded.perSession).toBe(6);
+  });
+
+  it('preserves typing progress made while a slow saveBook is still in flight', async () => {
+    const backing = createMemoryBookStore();
+    let releaseSet: (() => void) | null = null;
+    const slowStore: BookStore = {
+      get: () => backing.get(),
+      set: async (book) => {
+        await new Promise<void>((resolve) => {
+          releaseSet = resolve;
+        });
+        return backing.set(book);
+      },
+      delete: () => backing.delete(),
+    };
+    setBookStore(slowStore);
+
+    const savePromise = saveBook(createBook('大きい本', sentences, 'sequential', 5));
+    advanceBookPosition(0, 10);
+    advanceBookPosition(1, 10);
+    await Promise.resolve();
+    releaseSet!();
+    expect(await savePromise).toBe(true);
+
+    expect((await loadBook())!.position).toBe(2);
+  });
+
+  it('distinguishes a primary read error from an empty store via loadBookWithStatus', async () => {
+    const failingPrimary: BookStore = {
+      async get() {
+        throw new Error('IndexedDB transient read error');
+      },
+      async set() {
+        return false;
+      },
+      async delete() {},
+    };
+    setBookStore(createMigratingBookStore(failingPrimary, createLocalStorageBookStore()));
+
+    const errResult = await loadBookWithStatus();
+    expect(errResult.ok).toBe(false);
+
+    setBookStore(createMigratingBookStore(createMemoryBookStore(), createLocalStorageBookStore()));
+    const emptyResult = await loadBookWithStatus();
+    expect(emptyResult).toEqual({ ok: true, book: null });
+  });
+
+  it('loads the newer fallback book instead of a stale primary copy and migrates it back', async () => {
+    const backing = createMemoryBookStore();
+    let failWrites = false;
+    const flakyPrimary: BookStore = {
+      get: () => backing.get(),
+      set: async (book) => {
+        if (failWrites) throw new Error('IndexedDB write failed');
+        return backing.set(book);
+      },
+      delete: async () => {
+        if (failWrites) throw new Error('IndexedDB delete failed');
+        return backing.delete();
+      },
+    };
+    const fallback = createLocalStorageBookStore();
+    setBookStore(createMigratingBookStore(flakyPrimary, fallback));
+
+    expect(await saveBook(createBook('古い本', sentences, 'sequential', 3))).toBe(true);
+    expect((await backing.get())?.title).toBe('古い本');
+
+    //both primary set and delete fail -> newer book lives in fallback while older book remains in primary
+    failWrites = true;
+    expect(await saveBook(createBook('新しい本', sentences, 'shuffled', 5))).toBe(true);
+    expect((await backing.get())?.title).toBe('古い本');
+    expect(store.has(LEGACY_BOOK_KEY)).toBe(true);
+
+    //once primary recovers, newer fallback copy wins and migrates back into primary
+    failWrites = false;
+    const loaded = await loadBook();
+    expect(loaded?.title).toBe('新しい本');
+    expect((await backing.get())?.title).toBe('新しい本');
+    expect(store.has(LEGACY_BOOK_KEY)).toBe(false);
+  });
+
+  it('clears primary copy immediately when a fallback save succeeds and primary delete works', async () => {
+    const backing = createMemoryBookStore();
+    let failSet = false;
+    const partialPrimary: BookStore = {
+      get: () => backing.get(),
+      set: async (book) => {
+        if (failSet) throw new Error('QuotaExceededError');
+        return backing.set(book);
+      },
+      delete: () => backing.delete(),
+    };
+    setBookStore(createMigratingBookStore(partialPrimary, createLocalStorageBookStore()));
+
+    expect(await saveBook(createBook('古い本', sentences, 'sequential', 3))).toBe(true);
+    failSet = true;
+    expect(await saveBook(createBook('フォールバック本', sentences, 'sequential', 3))).toBe(true);
+    expect(await backing.get()).toBeNull();
+    expect((await loadBook())?.title).toBe('フォールバック本');
+  });
+
+  it('serializes a slow delete before a quick re-import so the new book and source stick', async () => {
+    const backing = createMemoryBookStore();
+    let releaseDelete: (() => void) | null = null;
+    const slowDeleteStore: BookStore = {
+      get: () => backing.get(),
+      set: (book) => backing.set(book),
+      delete: async () => {
+        await new Promise<void>((resolve) => {
+          releaseDelete = resolve;
+        });
+        return backing.delete();
+      },
+    };
+    setBookStore(slowDeleteStore);
+
+    await saveBook(createBook('削除する本', sentences, 'sequential', 3));
+    saveCustomSource('book');
+
+    const delPromise = deleteBook();
+    expect(getSavedCustomSourceHint()).toBe('text');
+
+    const savePromise = saveBook(createBook('すぐ入れた本', sentences, 'sequential', 4));
+    saveCustomSource('book');
+
+    await Promise.resolve();
+    releaseDelete!();
+    await Promise.all([delPromise, savePromise]);
+
+    expect(getSavedCustomSourceHint()).toBe('book');
+    expect(await loadCustomSource()).toBe('book');
+    expect((await loadBook())?.title).toBe('すぐ入れた本');
+  });
+
+  it('closes a late IndexedDB connection if open succeeds after onblocked already rejected', async () => {
+    const originalIndexedDB = globalThis.indexedDB;
+    const fakeClose = vi.fn();
+    const fakeDb = {
+      close: fakeClose,
+      onversionchange: null as (() => void) | null,
+      objectStoreNames: { contains: () => true },
+    };
+    const fakeReq: {
+      result: typeof fakeDb;
+      error: Error | null;
+      onupgradeneeded: (() => void) | null;
+      onsuccess: (() => void) | null;
+      onerror: (() => void) | null;
+      onblocked: (() => void) | null;
+    } = {
+      result: fakeDb,
+      error: null,
+      onupgradeneeded: null,
+      onsuccess: null,
+      onerror: null,
+      onblocked: null,
+    };
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: {
+        open: () => fakeReq,
+      },
+      configurable: true,
+    });
+
+    try {
+      const idbStore = createIdbBookStore('test_db', 'books');
+      const getPromise = idbStore.get();
+      fakeReq.onblocked?.();
+      await expect(getPromise).rejects.toThrow('IndexedDB open blocked');
+
+      //if the other tab closes later and onsuccess fires, the orphaned connection must be closed
+      fakeReq.onsuccess?.();
+      expect(fakeClose).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: originalIndexedDB,
+        configurable: true,
+      });
+    }
   });
 });

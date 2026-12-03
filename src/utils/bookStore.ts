@@ -40,6 +40,14 @@ export function createIdbBookStore(
         return;
       }
 
+      let settled = false;
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        dbPromise = null;
+        reject(err);
+      };
+
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(storeName)) {
@@ -49,6 +57,12 @@ export function createIdbBookStore(
 
       req.onsuccess = () => {
         const db = req.result;
+        //if onblocked already rejected this open, close the late connection so it cannot block future upgrades
+        if (settled) {
+          db.close();
+          return;
+        }
+        settled = true;
         db.onversionchange = () => {
           db.close();
           dbPromise = null;
@@ -57,13 +71,11 @@ export function createIdbBookStore(
       };
 
       req.onerror = () => {
-        dbPromise = null;
-        reject(req.error ?? new Error('Failed to open IndexedDB'));
+        fail(req.error ?? new Error('Failed to open IndexedDB'));
       };
 
       req.onblocked = () => {
-        dbPromise = null;
-        reject(new Error('IndexedDB open blocked'));
+        fail(new Error('IndexedDB open blocked'));
       };
     });
 
@@ -159,30 +171,50 @@ export function createMemoryBookStore(initial: SavedBook | null = null): BookSto
   };
 }
 
-//tries primary (IndexedDB) first; silently migrates legacy localStorage books on read, and falls back when primary is unavailable
+//tries primary (IndexedDB) first; migrates newer/legacy localStorage books into primary,
+//clears stale primary copies on fallback saves, and rethrows primary errors when fallback is empty
 export function createMigratingBookStore(primary: BookStore, fallback: BookStore): BookStore {
   return {
     async get(): Promise<SavedBook | null> {
-      let primaryAvailable = true;
+      let fromPrimary: SavedBook | null = null;
+      let primaryError: unknown = null;
       try {
-        const fromPrimary = await primary.get();
-        if (fromPrimary) return fromPrimary;
-      } catch {
-        primaryAvailable = false;
+        fromPrimary = await primary.get();
+      } catch (err) {
+        primaryError = err;
       }
 
-      const legacy = await fallback.get();
-      if (!legacy) return null;
+      const fromFallback = await fallback.get();
 
-      if (primaryAvailable) {
-        try {
-          const migrated = await primary.set(legacy);
-          if (migrated) await fallback.delete();
-        } catch {
-          //keep legacy copy intact if migration write fails
+      if (primaryError !== null) {
+        if (fromFallback) return fromFallback;
+        throw primaryError;
+      }
+
+      if (fromPrimary && fromFallback) {
+        if ((fromFallback.savedAt ?? 0) > (fromPrimary.savedAt ?? 0)) {
+          try {
+            const migrated = await primary.set(fromFallback);
+            if (migrated) await fallback.delete();
+          } catch {
+            //keep fallback copy if migration fails
+          }
+          return fromFallback;
         }
+        await fallback.delete().catch(() => {});
+        return fromPrimary;
       }
-      return legacy;
+
+      if (fromPrimary) return fromPrimary;
+      if (!fromFallback) return null;
+
+      try {
+        const migrated = await primary.set(fromFallback);
+        if (migrated) await fallback.delete();
+      } catch {
+        //keep fallback copy intact if migration write fails
+      }
+      return fromFallback;
     },
 
     async set(book: SavedBook): Promise<boolean> {
@@ -195,7 +227,12 @@ export function createMigratingBookStore(primary: BookStore, fallback: BookStore
       } catch {
         //fall through to localStorage fallback
       }
-      return fallback.set(book);
+      const savedFallback = await fallback.set(book);
+      if (savedFallback) {
+        //best-effort removal so an older primary copy can't shadow the fallback save
+        await primary.delete().catch(() => {});
+      }
+      return savedFallback;
     },
 
     async delete(): Promise<void> {
