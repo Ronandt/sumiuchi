@@ -1,0 +1,37 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+//focus mode: chrome fades while typing; moving the mouse >8px or opening any overlay brings it back
+export function useFocusMode(enabled: boolean, overlayOpen: boolean) {
+  const [active, setActive] = useState(false);
+  const originRef = useRef<{ x: number; y: number } | null>(null);
+
+  const exit = useCallback(() => {
+    originRef.current = null;
+    setActive(false);
+  }, []);
+
+  const enter = useCallback(() => {
+    if (!enabled) return;
+    originRef.current = null;
+    setActive(true);
+  }, [enabled]);
+
+  useEffect(() => {
+    if (!enabled || overlayOpen) exit();
+  }, [enabled, overlayOpen, exit]);
+
+  useEffect(() => {
+    if (!active) return;
+    const onMouseMove = (e: MouseEvent) => {
+      if (!originRef.current) {
+        originRef.current = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      if (Math.hypot(e.clientX - originRef.current.x, e.clientY - originRef.current.y) > 8) exit();
+    };
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    return () => window.removeEventListener('mousemove', onMouseMove);
+  }, [active, exit]);
+
+  return { active: enabled && active && !overlayOpen, enter, exit };
+}
