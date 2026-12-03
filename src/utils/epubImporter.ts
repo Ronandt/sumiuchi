@@ -205,12 +205,8 @@ function normalizeLargeKanaRuby(
 // true when a 2+ kanji word has a non dictionary reading (invented names or whatever rubbish) (skips single kanji)
 function hasUnusualReading(base: string, rubyReading: string, tokenizer: KuromojiTokenizer): boolean {
   if ((base.match(/[\u4E00-\u9FFF々]/g) ?? []).length < 2) return false;
-  let dictReading = '';
-  for (const tok of tokenizer.tokenize(base)) {
-    if (!tok.reading || tok.reading === '*') return false; 
-    dictReading += katakanaToHiragana(tok.reading);
-  }
-  return dictReading !== rubyReading;
+  const dictReading = readTokens(base, tokenizer)?.kana;
+  return dictReading !== undefined && dictReading !== rubyReading;
 }
 
 function buildSentenceItem(
