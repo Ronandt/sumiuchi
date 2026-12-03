@@ -5,8 +5,9 @@ import {
   bookIndexFromId,
   createBook,
   deleteBook,
+  getSavedCustomSourceHint,
   loadBook,
-  loadCustomSource,
+  loadBookWithStatus,
   resetBookPosition,
   saveBook,
   saveCustomSource,
@@ -228,15 +229,13 @@ export default function App() {
   const [initialBoot] = useState(() => {
     const saved = loadSessionPrefs();
     const rawCustom = loadCustomText();
-    const savedBook = loadBook();
-    const activeBook = loadCustomSource() === 'book' ? savedBook : null;
-    const hasCustom = rawCustom.trim().length > 0 || activeBook !== null;
+    const sourceHint = getSavedCustomSourceHint();
+    const hasCustom = rawCustom.trim().length > 0 || sourceHint === 'book';
     const category = saved.category === 'custom' && !hasCustom ? saved.lastSentenceCategory : saved.category;
     return {
       session: { ...saved, category, mode: normalizeModeForCategory(category, saved.mode) } as SessionPrefs,
       rawCustom,
-      savedBook,
-      activeBook,
+      sourceHint,
     };
   });
   const initialSession = initialBoot.session;
@@ -247,10 +246,30 @@ export default function App() {
   const [mode, setMode] = useState<SessionMode>(initialSession.mode);
 
   const [customRawText, setCustomRawText] = useState<string>(initialBoot.rawCustom);
-  const bookRef = useRef<SavedBook | null>(initialBoot.activeBook);
-  const [savedBookInfo, setSavedBookInfo] = useState(() => describeBook(initialBoot.savedBook));
+  const bookRef = useRef<SavedBook | null>(null);
+  const savedBookRef = useRef<SavedBook | null>(null);
+  const bookMutationRef = useRef(0);
+  const [savedBookInfo, setSavedBookInfo] = useState<ReturnType<typeof describeBook>>(null);
+  //true until the saved book has loaded (or a book mutation supersedes the load), whatever category is shown
+  const [bookHydrationPending, setBookHydrationPending] = useState<boolean>(
+    () => initialBoot.sourceHint === 'book'
+  );
+  //stays true until the load settles or a mutation supersedes it, even if the loading gate is lifted for a retry run
+  const bookHydrationPendingRef = useRef<boolean>(bookHydrationPending);
+  //order picked while the book was still loading; applied to the book once it arrives
+  const pendingBookOrderRef = useRef<SavedBook['order'] | null>(null);
+  //gate typing and show the loading state whenever the custom category is waiting on the book
+  const isHydratingBook = bookHydrationPending && category === 'custom';
+  const isHydratingBookRef = useRef<boolean>(isHydratingBook);
+  isHydratingBookRef.current = isHydratingBook;
+  //a book mutation supersedes the pending load (its result is ignored via bookMutationRef)
+  const clearBookHydration = useCallback(() => {
+    bookHydrationPendingRef.current = false;
+    pendingBookOrderRef.current = null;
+    setBookHydrationPending(false);
+  }, []);
   const [customSentences, setCustomSentences] = useState<SentenceItem[]>(() => {
-    if (initialBoot.activeBook) return sessionSentences(initialBoot.activeBook);
+    if (initialBoot.sourceHint === 'book') return [];
     const cached = loadCustomSentences();
     if (cached) return cached;
     return initialBoot.rawCustom ? parseCustomText(initialBoot.rawCustom) : [];
@@ -532,10 +551,19 @@ export default function App() {
     ]
   );
 
+  const categoryRef = useRef(category);
+  categoryRef.current = category;
+  const lastSentenceCategoryRef = useRef(lastSentenceCategory);
+  lastSentenceCategoryRef.current = lastSentenceCategory;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const resetSessionRef = useRef(resetSession);
+  resetSessionRef.current = resetSession;
+
   //parsed cache missing (quota/older save) means kanji lines were skipped, so rebuild their readings
   const [rebuiltCustom, setRebuiltCustom] = useState<{ raw: string; items: SentenceItem[] } | null>(null);
   const rebuildCustomReadings = useCallback(() => {
-    if (bookRef.current || loadCustomSentences()) return;
+    if (bookRef.current || getSavedCustomSourceHint() === 'book' || loadCustomSentences()) return;
     const raw = loadCustomText();
     if (!raw || !customTextNeedsReadings(raw)) return;
     parseCustomTextAsync(raw)
@@ -555,6 +583,107 @@ export default function App() {
       resetSession('custom', mode, settings.includePunctuation, rebuiltCustom.items);
     }
   }, [rebuiltCustom, category, hasStarted, mode, settings.includePunctuation, resetSession]);
+
+  //hydrate saved EPUB book from IndexedDB (or migrate legacy localStorage copy) once on mount
+  useEffect(() => {
+    let active = true;
+    const mutationAtStart = bookMutationRef.current;
+
+    const fallbackToTextOrCategory = (allowRebuild: boolean) => {
+      const cached = loadCustomSentences();
+      const saved = loadCustomText();
+      const textSents = cached ?? (saved ? parseCustomText(saved) : []);
+      setCustomSentences(textSents);
+      if (allowRebuild && !cached) rebuildCustomReadings();
+      if (
+        categoryRef.current === 'custom' &&
+        !startedAtRef.current &&
+        !finishedRef.current &&
+        !isRetryQueueRef.current
+      ) {
+        if (textSents.length > 0) {
+          const curSettings = settingsRef.current;
+          const freshQueue = buildQueue(
+            'custom',
+            textSents,
+            curSettings.includePunctuation,
+            curSettings.wordLevel,
+            undefined,
+            undefined,
+            undefined,
+            curSettings.mixCustomIntoAll,
+            curSettings.customOrder
+          );
+          beginRun(freshQueue, curSettings.includePunctuation, false);
+        } else {
+          resetSessionRef.current(lastSentenceCategoryRef.current);
+        }
+      }
+    };
+
+    loadBookWithStatus().then((result) => {
+      if (!active || bookMutationRef.current !== mutationAtStart) return;
+      setBookHydrationPending(false);
+      bookHydrationPendingRef.current = false;
+      const pendingOrder = pendingBookOrderRef.current;
+      pendingBookOrderRef.current = null;
+
+      if (!result.ok) {
+        //transient read error: leave SOURCE_KEY untouched so a later reload can recover the saved book
+        if (getSavedCustomSourceHint() === 'book') {
+          fallbackToTextOrCategory(false);
+        }
+        return;
+      }
+
+      let loaded = result.book;
+      const bookIsActive = getSavedCustomSourceHint() === 'book';
+      //apply an order the user picked while the book was loading, as handleSelectCustomOrder would have
+      if (loaded && bookIsActive && pendingOrder && pendingOrder !== loaded.order) {
+        const prevBook = loaded;
+        loaded = { ...prevBook, order: pendingOrder };
+        void updateBookSettings(prevBook, pendingOrder, prevBook.perSession);
+      }
+      savedBookRef.current = loaded;
+      setSavedBookInfo(describeBook(loaded));
+
+      if (!bookIsActive) return;
+
+      if (loaded) {
+        bookRef.current = loaded;
+        const bookSents = sessionSentences(loaded);
+        setCustomSentences(bookSents);
+        if (
+          categoryRef.current === 'custom' &&
+          !startedAtRef.current &&
+          !finishedRef.current &&
+          !isRetryQueueRef.current
+        ) {
+          const curSettings = settingsRef.current;
+          const freshQueue = buildQueue(
+            'custom',
+            bookSents,
+            curSettings.includePunctuation,
+            curSettings.wordLevel,
+            undefined,
+            undefined,
+            undefined,
+            curSettings.mixCustomIntoAll,
+            'sequential'
+          );
+          beginRun(freshQueue, curSettings.includePunctuation, false);
+        }
+      } else {
+        //only deactivate the book source when the store confirms no book exists
+        saveCustomSource('text');
+        fallbackToTextOrCategory(true);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [beginRun, rebuildCustomReadings]);
 
   const retryRun = useCallback(() => {
     if (queueRef.current.length === 0) return;
@@ -731,7 +860,7 @@ export default function App() {
   }, [settings.inputMode, showCustomModal, showHistoryModal, showInfoModal, showChangelogModal]);
 
   const handleImeStart = useCallback(() => {
-    if (runResult || finishedRef.current) return;
+    if (runResult || finishedRef.current || isHydratingBookRef.current) return;
     if (!startedAtRef.current) {
       startedAtRef.current = Date.now();
       setHasStarted(true);
@@ -799,7 +928,7 @@ export default function App() {
 
   const handleImeCommit = useCallback(
     (committedText: string) => {
-      if (runResult || finishedRef.current || !committedText) return;
+      if (runResult || finishedRef.current || isHydratingBookRef.current || !committedText) return;
       handleImeStart();
 
       const prevEngine = engineStateRef.current;
@@ -904,7 +1033,7 @@ export default function App() {
 
   const handleRomajiKey = useCallback(
     (key: string) => {
-      if (runResult || finishedRef.current) return;
+      if (runResult || finishedRef.current || isHydratingBookRef.current) return;
 
       if (/^[\x20-\x7E]$/.test(key) && imeWarning) {
         setImeWarning(false);
@@ -959,7 +1088,7 @@ export default function App() {
 
   const handleKanaKey = useCallback(
     (code: string, shiftKey: boolean, rawKey: string) => {
-      if (runResult || finishedRef.current) return;
+      if (runResult || finishedRef.current || isHydratingBookRef.current) return;
 
       if (imeWarning) {
         setImeWarning(false);
@@ -1035,6 +1164,8 @@ export default function App() {
         }
         return;
       }
+
+      if (isHydratingBook) return;
 
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
@@ -1133,6 +1264,7 @@ export default function App() {
     showInfoModal,
     showChangelogModal,
     showDisplayPopover,
+    isHydratingBook,
     runResult,
     mode.type,
     hasStarted,
@@ -1218,15 +1350,24 @@ export default function App() {
 
   const handleSelectCustomOrder = (order: 'sequential' | 'shuffled') => {
     setSettings((prev) => ({ ...prev, customOrder: order }));
-    if (bookRef.current) {
-      const updated = updateBookSettings(bookRef.current, order, bookRef.current.perSession);
+    if (bookHydrationPendingRef.current) {
+      //no book in memory yet: remember the choice so hydration applies it to the loaded book
+      pendingBookOrderRef.current = order;
+    } else if (bookRef.current) {
+      const prevBook = bookRef.current;
+      const updated: SavedBook = { ...prevBook, order };
+      bookMutationRef.current += 1;
       bookRef.current = updated;
+      savedBookRef.current = updated;
       setSavedBookInfo(describeBook(updated));
+      void updateBookSettings(prevBook, order, prevBook.perSession);
     }
     resetSession('custom', mode, settings.includePunctuation, customSentences, settings.wordLevel, order);
   };
 
   const handleApplyCustomText = (raw: string, parsed: SentenceItem[]) => {
+    bookMutationRef.current += 1;
+    clearBookHydration();
     bookRef.current = null;
     saveCustomSource('text');
     setCustomRawText(raw);
@@ -1239,31 +1380,39 @@ export default function App() {
 
   const handleApplyBook = (result: EpubImportResult, options: EpubImportOptions) => {
     const book = createBook(result.title, result.sentences, options.order, options.maxSentences);
-    // even if localStorage chokes on a huge book, this session still works
-    saveBook(book);
+    bookMutationRef.current += 1;
+    clearBookHydration();
+    //even if storage is blocked, this session still works in memory
+    void saveBook(book);
     saveCustomSource('book');
     bookRef.current = book;
+    savedBookRef.current = book;
     setSavedBookInfo(describeBook(book));
     setSettings((prev) => ({ ...prev, customOrder: options.order }));
     setShowCustomModal(false);
     resetSession('custom', { type: 'all' }, settings.includePunctuation, undefined, settings.wordLevel, options.order);
   };
 
-  const handleContinueBook = (
+  const handleContinueBook = async (
     fromStart: boolean,
     drawSettings?: { order: SavedBook['order']; perSession: number }
   ) => {
-    let book = bookRef.current ?? loadBook();
-    if (!book) return;
-    if (drawSettings) {
-      book = updateBookSettings(book, drawSettings.order, drawSettings.perSession);
-      setSettings((prev) => ({ ...prev, customOrder: drawSettings.order }));
-    }
+    const mutation = ++bookMutationRef.current;
+    clearBookHydration();
+    let book = bookRef.current ?? savedBookRef.current ?? (await loadBook());
+    if (!book || bookMutationRef.current !== mutation) return;
     if (fromStart) {
-      book.position = 0;
+      book = { ...book, position: 0 };
       resetBookPosition();
     }
+    if (drawSettings) {
+      const prevBook = book;
+      book = { ...prevBook, order: drawSettings.order, perSession: drawSettings.perSession };
+      void updateBookSettings(prevBook, drawSettings.order, drawSettings.perSession);
+      setSettings((prev) => ({ ...prev, customOrder: drawSettings.order }));
+    }
     bookRef.current = book;
+    savedBookRef.current = book;
     saveCustomSource('book');
     setSavedBookInfo(describeBook(book));
     setShowCustomModal(false);
@@ -1271,8 +1420,11 @@ export default function App() {
   };
 
   const handleDeleteBook = () => {
-    deleteBook();
+    bookMutationRef.current += 1;
+    clearBookHydration();
+    void deleteBook();
     bookRef.current = null;
+    savedBookRef.current = null;
     setSavedBookInfo(null);
     const cached = loadCustomSentences();
     const saved = loadCustomText();
@@ -1305,6 +1457,8 @@ export default function App() {
         valid[0].category && valid[0].category !== 'words' ? valid[0].category : 'custom';
       const nextMode: SessionMode = { type: 'sentences', count: valid.length };
 
+      //retry runs never use the book: lift the loading gate but let hydration still apply book state
+      setBookHydrationPending(false);
       setShowHistoryModal(false);
       setCategory(nextCategory);
       if (SENTENCE_CATEGORIES.includes(nextCategory)) {
@@ -1378,7 +1532,7 @@ export default function App() {
         profileLevel={
           profileStats.totalChars > 0 ? computeLevel(profileStats.totalChars).level : null
         }
-        hasCustomSentences={customSentences.length > 0}
+        hasCustomSentences={customSentences.length > 0 || bookHydrationPending}
         customLineCount={customSentences.length}
         savedBookLabel={
           savedBookInfo && bookRef.current
@@ -1403,7 +1557,9 @@ export default function App() {
           setShowDisplayPopover(false);
           setShowInfoModal(true);
         }}
-        onRestart={() => resetSession()}
+        onRestart={() => {
+          if (!isHydratingBook) resetSession();
+        }}
       />
 
       <main className="app-main">
@@ -1419,6 +1575,14 @@ export default function App() {
             onRetrySentences={handleRetrySentences}
             onClearHistory={handleClearHistory}
           />
+        ) : isHydratingBook && category === 'custom' ? (
+          <section className="typing-stage" aria-busy="true">
+            <div className="stage-card">
+              <p className="editorial-empty" role="status">
+                {settings.language === 'en' ? 'Loading saved book…' : '保存した本を読み込み中…'}
+              </p>
+            </div>
+          </section>
         ) : (
           <TypingStage
             engineState={engineState}

@@ -1,4 +1,12 @@
 import type { SentenceItem } from '../types';
+import {
+  createIdbBookStore,
+  createLocalStorageBookStore,
+  createMigratingBookStore,
+  type BookStore,
+} from './bookStore';
+
+export type { BookStore } from './bookStore';
 
 //the most recently imported EPUB saved so it survives reloads and so Sequential
 //practice continues where you stopped
@@ -10,6 +18,8 @@ export interface SavedBook {
   perSession: number;
   //index of the next sentence to type (Sequential)
   position: number;
+  //monotonic write timestamp so newer fallback copies win over stale primary copies
+  savedAt?: number;
   //every typeable sentence in book order, stored compactly
   sentences: CompactSentence[];
 }
@@ -23,7 +33,6 @@ interface CompactSentence {
   n?: string[];
 }
 
-const BOOK_KEY = 'sumiuchi_book_v1';
 const SOURCE_KEY = 'sumiuchi_custom_source_v1';
 //stored separately so saving progress doesn't rewrite the whole book
 const POSITION_KEY = 'sumiuchi_book_position_v1';
@@ -31,12 +40,56 @@ const ID_PREFIX = 'book-';
 
 export type CustomSource = 'text' | 'book';
 
-export function loadCustomSource(): CustomSource {
+export type LoadBookResult =
+  | { ok: true; book: SavedBook | null }
+  | { ok: false; error: unknown };
+
+function createDefaultBookStore(): BookStore {
+  return createMigratingBookStore(createIdbBookStore(), createLocalStorageBookStore());
+}
+
+let activeStore: BookStore = createDefaultBookStore();
+let bookOpQueue: Promise<unknown> = Promise.resolve();
+let lastSavedAt = 0;
+
+function nextSavedAt(): number {
+  const now = Date.now();
+  lastSavedAt = now > lastSavedAt ? now : lastSavedAt + 1;
+  return lastSavedAt;
+}
+
+//serialize async book store operations so an earlier delete/save never finishes after a newer mutation
+function enqueueBookOp<T>(task: () => Promise<T>): Promise<T> {
+  const next = bookOpQueue.then(task, task);
+  bookOpQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+export function setBookStore(store: BookStore): void {
+  activeStore = store;
+  bookOpQueue = Promise.resolve();
+}
+
+export function resetBookStore(): void {
+  activeStore = createDefaultBookStore();
+  bookOpQueue = Promise.resolve();
+}
+
+//sync hint for first render (does not read or parse the book body)
+export function getSavedCustomSourceHint(): CustomSource {
   try {
-    return localStorage.getItem(SOURCE_KEY) === 'book' && loadBook() ? 'book' : 'text';
+    return localStorage.getItem(SOURCE_KEY) === 'book' ? 'book' : 'text';
   } catch {
     return 'text';
   }
+}
+
+export async function loadCustomSource(): Promise<CustomSource> {
+  if (getSavedCustomSourceHint() !== 'book') return 'text';
+  return (await loadBook()) ? 'book' : 'text';
 }
 
 export function saveCustomSource(source: CustomSource): void {
@@ -59,6 +112,7 @@ export function createBook(
     order,
     perSession,
     position: 0,
+    savedAt: nextSavedAt(),
     sentences: sentences.map((s) => ({
       t: s.text,
       k: s.kana,
@@ -69,40 +123,73 @@ export function createBook(
   };
 }
 
-//returns false if edge cases like storage quota exceeded
-export function saveBook(book: SavedBook): boolean {
-  let wroteBook = false;
-  try {
-    localStorage.setItem(BOOK_KEY, JSON.stringify(book));
-    wroteBook = true;
-    localStorage.setItem(POSITION_KEY, String(book.position));
-    return true;
-  } catch {
-    if (wroteBook) {
+//returns false if both IndexedDB and localStorage fallback fail (e.g. quota exceeded)
+export function saveBook(
+  book: SavedBook,
+  options: { writePosition?: boolean } = {}
+): Promise<boolean> {
+  const { writePosition = true } = options;
+  //write initial position synchronously before async IDB work so in-flight typing progress is never clobbered
+  let previousPosition: string | null = null;
+  let writtenPosition: string | null = null;
+  if (writePosition) {
+    try {
+      previousPosition = localStorage.getItem(POSITION_KEY);
+      writtenPosition = String(book.position);
+      localStorage.setItem(POSITION_KEY, writtenPosition);
+    } catch {
+      writtenPosition = null;
+    }
+  }
+  const stamped: SavedBook = { ...book, savedAt: nextSavedAt() };
+  return enqueueBookOp(async () => {
+    let ok = false;
+    try {
+      ok = await activeStore.set(stamped);
+    } catch {
+      ok = false;
+    }
+    if (!ok && writtenPosition !== null) {
+      //the previously stored book is still the one on disk: give it back its own position,
+      //unless typing progress has moved POSITION_KEY on since we wrote it
       try {
-        localStorage.removeItem(POSITION_KEY);
+        if (localStorage.getItem(POSITION_KEY) === writtenPosition) {
+          if (previousPosition === null) localStorage.removeItem(POSITION_KEY);
+          else localStorage.setItem(POSITION_KEY, previousPosition);
+        }
       } catch {
-        //ignore
+        //ignore storage errors
       }
     }
-    return false;
-  }
+    return ok;
+  });
 }
 
-export function loadBook(): SavedBook | null {
-  try {
-    const raw = localStorage.getItem(BOOK_KEY);
-    if (!raw) return null;
-    const book = JSON.parse(raw) as SavedBook;
-    if (book?.version !== 1 || !Array.isArray(book.sentences) || book.sentences.length === 0) {
-      return null;
+export function loadBookWithStatus(): Promise<LoadBookResult> {
+  return enqueueBookOp(async (): Promise<LoadBookResult> => {
+    try {
+      const book = await activeStore.get();
+      if (!book || book.version !== 1 || !Array.isArray(book.sentences) || book.sentences.length === 0) {
+        return { ok: true, book: null };
+      }
+      const rawPos = localStorage.getItem(POSITION_KEY);
+      const pos = rawPos !== null && rawPos !== '' ? Number(rawPos) : book.position;
+      return {
+        ok: true,
+        book: {
+          ...book,
+          position: Number.isInteger(pos) && pos >= 0 ? pos % book.sentences.length : 0,
+        },
+      };
+    } catch (error) {
+      return { ok: false, error };
     }
-    const pos = Number(localStorage.getItem(POSITION_KEY));
-    book.position = Number.isInteger(pos) && pos >= 0 ? pos % book.sentences.length : 0;
-    return book;
-  } catch {
-    return null;
-  }
+  });
+}
+
+export async function loadBook(): Promise<SavedBook | null> {
+  const result = await loadBookWithStatus();
+  return result.ok ? result.book : null;
 }
 
 export function toSentenceItem(book: SavedBook, index: number): SentenceItem {
@@ -155,28 +242,35 @@ export function resetBookPosition(): void {
   try {
     localStorage.setItem(POSITION_KEY, '0');
   } catch {
-    // ignore 
+    // ignore
   }
 }
 
-
-export function updateBookSettings(
+export async function updateBookSettings(
   book: SavedBook,
   order: SavedBook['order'],
   perSession: number
-): SavedBook {
+): Promise<SavedBook> {
   if (book.order === order && book.perSession === perSession) return book;
-  const updated = { ...book, order, perSession };
-  saveBook(updated);
+  const updated: SavedBook = { ...book, order, perSession };
+  //settings-only save must not overwrite POSITION_KEY (which may be reset or advanced concurrently)
+  await saveBook(updated, { writePosition: false });
   return updated;
 }
 
-export function deleteBook(): void {
+export function deleteBook(): Promise<void> {
+  //clear localStorage keys synchronously so a slow IDB delete can never undo a subsequent import
   try {
-    localStorage.removeItem(BOOK_KEY);
     localStorage.removeItem(POSITION_KEY);
     localStorage.setItem(SOURCE_KEY, 'text');
   } catch {
-    // ignore 
+    // ignore
   }
+  return enqueueBookOp(async () => {
+    try {
+      await activeStore.delete();
+    } catch {
+      // ignore
+    }
+  });
 }

@@ -1,0 +1,242 @@
+import type { SavedBook } from './bookLibrary';
+
+//storage-agnostic persistence contract for EPUB books (IndexedDB, localStorage fallback, or in-memory for tests)
+export interface BookStore {
+  get(): Promise<SavedBook | null>;
+  set(book: SavedBook): Promise<boolean>;
+  delete(): Promise<void>;
+}
+
+const DEFAULT_DB_NAME = 'sumiuchi_books_v1';
+const DEFAULT_STORE_NAME = 'books';
+const CURRENT_BOOK_KEY = 'current';
+export const LEGACY_BOOK_KEY = 'sumiuchi_book_v1';
+
+export function isValidSavedBook(raw: unknown): raw is SavedBook {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const book = raw as Partial<SavedBook>;
+  return book.version === 1 && Array.isArray(book.sentences) && book.sentences.length > 0;
+}
+
+export function createIdbBookStore(
+  dbName = DEFAULT_DB_NAME,
+  storeName = DEFAULT_STORE_NAME
+): BookStore {
+  let dbPromise: Promise<IDBDatabase> | null = null;
+
+  const openDb = (): Promise<IDBDatabase> => {
+    if (typeof indexedDB === 'undefined') {
+      return Promise.reject(new Error('IndexedDB unavailable'));
+    }
+    if (dbPromise) return dbPromise;
+
+    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+      let req: IDBOpenDBRequest;
+      try {
+        req = indexedDB.open(dbName, 1);
+      } catch (err) {
+        dbPromise = null;
+        reject(err);
+        return;
+      }
+
+      let settled = false;
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        dbPromise = null;
+        reject(err);
+      };
+
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(storeName)) {
+          db.createObjectStore(storeName);
+        }
+      };
+
+      req.onsuccess = () => {
+        const db = req.result;
+        //if onblocked already rejected this open, close the late connection so it cannot block future upgrades
+        if (settled) {
+          db.close();
+          return;
+        }
+        settled = true;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+
+      req.onerror = () => {
+        fail(req.error ?? new Error('Failed to open IndexedDB'));
+      };
+
+      req.onblocked = () => {
+        fail(new Error('IndexedDB open blocked'));
+      };
+    });
+
+    return dbPromise;
+  };
+
+  return {
+    async get(): Promise<SavedBook | null> {
+      const db = await openDb();
+      return new Promise<SavedBook | null>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).get(CURRENT_BOOK_KEY);
+        req.onsuccess = () => {
+          resolve(isValidSavedBook(req.result) ? req.result : null);
+        };
+        req.onerror = () => reject(req.error ?? new Error('IndexedDB read failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB read aborted'));
+      });
+    },
+
+    async set(book: SavedBook): Promise<boolean> {
+      const db = await openDb();
+      return new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).put(book, CURRENT_BOOK_KEY);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
+      });
+    },
+
+    async delete(): Promise<void> {
+      const db = await openDb();
+      return new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).delete(CURRENT_BOOK_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB delete aborted'));
+      });
+    },
+  };
+}
+
+export function createLocalStorageBookStore(key = LEGACY_BOOK_KEY): BookStore {
+  return {
+    async get(): Promise<SavedBook | null> {
+      try {
+        if (typeof localStorage === 'undefined') return null;
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return isValidSavedBook(parsed) ? parsed : null;
+      } catch {
+        return null;
+      }
+    },
+
+    async set(book: SavedBook): Promise<boolean> {
+      try {
+        if (typeof localStorage === 'undefined') return false;
+        localStorage.setItem(key, JSON.stringify(book));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    async delete(): Promise<void> {
+      try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.removeItem(key);
+      } catch {
+        //ignore storage errors
+      }
+    },
+  };
+}
+
+export function createMemoryBookStore(initial: SavedBook | null = null): BookStore {
+  let value: SavedBook | null = initial ? structuredClone(initial) : null;
+  return {
+    async get(): Promise<SavedBook | null> {
+      return value ? structuredClone(value) : null;
+    },
+    async set(book: SavedBook): Promise<boolean> {
+      value = structuredClone(book);
+      return true;
+    },
+    async delete(): Promise<void> {
+      value = null;
+    },
+  };
+}
+
+//tries primary (IndexedDB) first; migrates newer/legacy localStorage books into primary,
+//clears stale primary copies on fallback saves, and rethrows primary errors when fallback is empty
+export function createMigratingBookStore(primary: BookStore, fallback: BookStore): BookStore {
+  return {
+    async get(): Promise<SavedBook | null> {
+      let fromPrimary: SavedBook | null = null;
+      let primaryError: unknown = null;
+      try {
+        fromPrimary = await primary.get();
+      } catch (err) {
+        primaryError = err;
+      }
+
+      const fromFallback = await fallback.get();
+
+      if (primaryError !== null) {
+        if (fromFallback) return fromFallback;
+        throw primaryError;
+      }
+
+      if (fromPrimary && fromFallback) {
+        if ((fromFallback.savedAt ?? 0) > (fromPrimary.savedAt ?? 0)) {
+          try {
+            const migrated = await primary.set(fromFallback);
+            if (migrated) await fallback.delete();
+          } catch {
+            //keep fallback copy if migration fails
+          }
+          return fromFallback;
+        }
+        await fallback.delete().catch(() => {});
+        return fromPrimary;
+      }
+
+      if (fromPrimary) return fromPrimary;
+      if (!fromFallback) return null;
+
+      try {
+        const migrated = await primary.set(fromFallback);
+        if (migrated) await fallback.delete();
+      } catch {
+        //keep fallback copy intact if migration write fails
+      }
+      return fromFallback;
+    },
+
+    async set(book: SavedBook): Promise<boolean> {
+      try {
+        const ok = await primary.set(book);
+        if (ok) {
+          await fallback.delete();
+          return true;
+        }
+      } catch {
+        //fall through to localStorage fallback
+      }
+      const savedFallback = await fallback.set(book);
+      if (savedFallback) {
+        //best-effort removal so an older primary copy can't shadow the fallback save
+        await primary.delete().catch(() => {});
+      }
+      return savedFallback;
+    },
+
+    async delete(): Promise<void> {
+      await Promise.allSettled([primary.delete(), fallback.delete()]);
+    },
+  };
+}
