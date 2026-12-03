@@ -5,8 +5,8 @@ import {
   bookIndexFromId,
   createBook,
   deleteBook,
+  getSavedCustomSourceHint,
   loadBook,
-  loadCustomSource,
   resetBookPosition,
   saveBook,
   saveCustomSource,
@@ -228,15 +228,13 @@ export default function App() {
   const [initialBoot] = useState(() => {
     const saved = loadSessionPrefs();
     const rawCustom = loadCustomText();
-    const savedBook = loadBook();
-    const activeBook = loadCustomSource() === 'book' ? savedBook : null;
-    const hasCustom = rawCustom.trim().length > 0 || activeBook !== null;
+    const sourceHint = getSavedCustomSourceHint();
+    const hasCustom = rawCustom.trim().length > 0 || sourceHint === 'book';
     const category = saved.category === 'custom' && !hasCustom ? saved.lastSentenceCategory : saved.category;
     return {
       session: { ...saved, category, mode: normalizeModeForCategory(category, saved.mode) } as SessionPrefs,
       rawCustom,
-      savedBook,
-      activeBook,
+      sourceHint,
     };
   });
   const initialSession = initialBoot.session;
@@ -247,10 +245,12 @@ export default function App() {
   const [mode, setMode] = useState<SessionMode>(initialSession.mode);
 
   const [customRawText, setCustomRawText] = useState<string>(initialBoot.rawCustom);
-  const bookRef = useRef<SavedBook | null>(initialBoot.activeBook);
-  const [savedBookInfo, setSavedBookInfo] = useState(() => describeBook(initialBoot.savedBook));
+  const bookRef = useRef<SavedBook | null>(null);
+  const savedBookRef = useRef<SavedBook | null>(null);
+  const bookMutationRef = useRef(0);
+  const [savedBookInfo, setSavedBookInfo] = useState<ReturnType<typeof describeBook>>(null);
   const [customSentences, setCustomSentences] = useState<SentenceItem[]>(() => {
-    if (initialBoot.activeBook) return sessionSentences(initialBoot.activeBook);
+    if (initialBoot.sourceHint === 'book') return [];
     const cached = loadCustomSentences();
     if (cached) return cached;
     return initialBoot.rawCustom ? parseCustomText(initialBoot.rawCustom) : [];
@@ -532,10 +532,19 @@ export default function App() {
     ]
   );
 
+  const categoryRef = useRef(category);
+  categoryRef.current = category;
+  const lastSentenceCategoryRef = useRef(lastSentenceCategory);
+  lastSentenceCategoryRef.current = lastSentenceCategory;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const resetSessionRef = useRef(resetSession);
+  resetSessionRef.current = resetSession;
+
   //parsed cache missing (quota/older save) means kanji lines were skipped, so rebuild their readings
   const [rebuiltCustom, setRebuiltCustom] = useState<{ raw: string; items: SentenceItem[] } | null>(null);
   const rebuildCustomReadings = useCallback(() => {
-    if (bookRef.current || loadCustomSentences()) return;
+    if (bookRef.current || getSavedCustomSourceHint() === 'book' || loadCustomSentences()) return;
     const raw = loadCustomText();
     if (!raw || !customTextNeedsReadings(raw)) return;
     parseCustomTextAsync(raw)
@@ -555,6 +564,71 @@ export default function App() {
       resetSession('custom', mode, settings.includePunctuation, rebuiltCustom.items);
     }
   }, [rebuiltCustom, category, hasStarted, mode, settings.includePunctuation, resetSession]);
+
+  //hydrate saved EPUB book from IndexedDB (or migrate legacy localStorage copy) once on mount
+  useEffect(() => {
+    let active = true;
+    const mutationAtStart = bookMutationRef.current;
+
+    loadBook().then((loaded) => {
+      if (!active || bookMutationRef.current !== mutationAtStart) return;
+      savedBookRef.current = loaded;
+      setSavedBookInfo(describeBook(loaded));
+
+      if (getSavedCustomSourceHint() !== 'book') return;
+
+      if (loaded) {
+        bookRef.current = loaded;
+        const bookSents = sessionSentences(loaded);
+        setCustomSentences(bookSents);
+        if (categoryRef.current === 'custom' && !startedAtRef.current && !finishedRef.current) {
+          const curSettings = settingsRef.current;
+          const freshQueue = buildQueue(
+            'custom',
+            bookSents,
+            curSettings.includePunctuation,
+            curSettings.wordLevel,
+            undefined,
+            undefined,
+            undefined,
+            curSettings.mixCustomIntoAll,
+            'sequential'
+          );
+          beginRun(freshQueue, curSettings.includePunctuation, false);
+        }
+      } else {
+        saveCustomSource('text');
+        const cached = loadCustomSentences();
+        const saved = loadCustomText();
+        const textSents = cached ?? (saved ? parseCustomText(saved) : []);
+        setCustomSentences(textSents);
+        if (!cached) rebuildCustomReadings();
+        if (categoryRef.current === 'custom' && !startedAtRef.current && !finishedRef.current) {
+          if (textSents.length > 0) {
+            const curSettings = settingsRef.current;
+            const freshQueue = buildQueue(
+              'custom',
+              textSents,
+              curSettings.includePunctuation,
+              curSettings.wordLevel,
+              undefined,
+              undefined,
+              undefined,
+              curSettings.mixCustomIntoAll,
+              curSettings.customOrder
+            );
+            beginRun(freshQueue, curSettings.includePunctuation, false);
+          } else {
+            resetSessionRef.current(lastSentenceCategoryRef.current);
+          }
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [beginRun, rebuildCustomReadings]);
 
   const retryRun = useCallback(() => {
     if (queueRef.current.length === 0) return;
@@ -1219,14 +1293,19 @@ export default function App() {
   const handleSelectCustomOrder = (order: 'sequential' | 'shuffled') => {
     setSettings((prev) => ({ ...prev, customOrder: order }));
     if (bookRef.current) {
-      const updated = updateBookSettings(bookRef.current, order, bookRef.current.perSession);
+      const prevBook = bookRef.current;
+      const updated: SavedBook = { ...prevBook, order };
+      bookMutationRef.current += 1;
       bookRef.current = updated;
+      savedBookRef.current = updated;
       setSavedBookInfo(describeBook(updated));
+      void updateBookSettings(prevBook, order, prevBook.perSession);
     }
     resetSession('custom', mode, settings.includePunctuation, customSentences, settings.wordLevel, order);
   };
 
   const handleApplyCustomText = (raw: string, parsed: SentenceItem[]) => {
+    bookMutationRef.current += 1;
     bookRef.current = null;
     saveCustomSource('text');
     setCustomRawText(raw);
@@ -1239,31 +1318,37 @@ export default function App() {
 
   const handleApplyBook = (result: EpubImportResult, options: EpubImportOptions) => {
     const book = createBook(result.title, result.sentences, options.order, options.maxSentences);
-    // even if localStorage chokes on a huge book, this session still works
-    saveBook(book);
+    bookMutationRef.current += 1;
+    //even if storage is blocked, this session still works in memory
+    void saveBook(book);
     saveCustomSource('book');
     bookRef.current = book;
+    savedBookRef.current = book;
     setSavedBookInfo(describeBook(book));
     setSettings((prev) => ({ ...prev, customOrder: options.order }));
     setShowCustomModal(false);
     resetSession('custom', { type: 'all' }, settings.includePunctuation, undefined, settings.wordLevel, options.order);
   };
 
-  const handleContinueBook = (
+  const handleContinueBook = async (
     fromStart: boolean,
     drawSettings?: { order: SavedBook['order']; perSession: number }
   ) => {
-    let book = bookRef.current ?? loadBook();
-    if (!book) return;
+    const mutation = ++bookMutationRef.current;
+    let book = bookRef.current ?? savedBookRef.current ?? (await loadBook());
+    if (!book || bookMutationRef.current !== mutation) return;
     if (drawSettings) {
-      book = updateBookSettings(book, drawSettings.order, drawSettings.perSession);
+      const prevBook = book;
+      book = { ...prevBook, order: drawSettings.order, perSession: drawSettings.perSession };
+      void updateBookSettings(prevBook, drawSettings.order, drawSettings.perSession);
       setSettings((prev) => ({ ...prev, customOrder: drawSettings.order }));
     }
     if (fromStart) {
-      book.position = 0;
+      book = { ...book, position: 0 };
       resetBookPosition();
     }
     bookRef.current = book;
+    savedBookRef.current = book;
     saveCustomSource('book');
     setSavedBookInfo(describeBook(book));
     setShowCustomModal(false);
@@ -1271,8 +1356,10 @@ export default function App() {
   };
 
   const handleDeleteBook = () => {
-    deleteBook();
+    bookMutationRef.current += 1;
+    void deleteBook();
     bookRef.current = null;
+    savedBookRef.current = null;
     setSavedBookInfo(null);
     const cached = loadCustomSentences();
     const saved = loadCustomText();

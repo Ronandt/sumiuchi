@@ -1,4 +1,12 @@
 import type { SentenceItem } from '../types';
+import {
+  createIdbBookStore,
+  createLocalStorageBookStore,
+  createMigratingBookStore,
+  type BookStore,
+} from './bookStore';
+
+export type { BookStore } from './bookStore';
 
 //the most recently imported EPUB saved so it survives reloads and so Sequential
 //practice continues where you stopped
@@ -23,7 +31,6 @@ interface CompactSentence {
   n?: string[];
 }
 
-const BOOK_KEY = 'sumiuchi_book_v1';
 const SOURCE_KEY = 'sumiuchi_custom_source_v1';
 //stored separately so saving progress doesn't rewrite the whole book
 const POSITION_KEY = 'sumiuchi_book_position_v1';
@@ -31,12 +38,32 @@ const ID_PREFIX = 'book-';
 
 export type CustomSource = 'text' | 'book';
 
-export function loadCustomSource(): CustomSource {
+function createDefaultBookStore(): BookStore {
+  return createMigratingBookStore(createIdbBookStore(), createLocalStorageBookStore());
+}
+
+let activeStore: BookStore = createDefaultBookStore();
+
+export function setBookStore(store: BookStore): void {
+  activeStore = store;
+}
+
+export function resetBookStore(): void {
+  activeStore = createDefaultBookStore();
+}
+
+//sync hint for first render (does not read or parse the book body)
+export function getSavedCustomSourceHint(): CustomSource {
   try {
-    return localStorage.getItem(SOURCE_KEY) === 'book' && loadBook() ? 'book' : 'text';
+    return localStorage.getItem(SOURCE_KEY) === 'book' ? 'book' : 'text';
   } catch {
     return 'text';
   }
+}
+
+export async function loadCustomSource(): Promise<CustomSource> {
+  if (getSavedCustomSourceHint() !== 'book') return 'text';
+  return (await loadBook()) ? 'book' : 'text';
 }
 
 export function saveCustomSource(source: CustomSource): void {
@@ -69,12 +96,12 @@ export function createBook(
   };
 }
 
-//returns false if edge cases like storage quota exceeded
-export function saveBook(book: SavedBook): boolean {
+//returns false if both IndexedDB and localStorage fallback fail (e.g. quota exceeded)
+export async function saveBook(book: SavedBook): Promise<boolean> {
   let wroteBook = false;
   try {
-    localStorage.setItem(BOOK_KEY, JSON.stringify(book));
-    wroteBook = true;
+    wroteBook = await activeStore.set(book);
+    if (!wroteBook) return false;
     localStorage.setItem(POSITION_KEY, String(book.position));
     return true;
   } catch {
@@ -89,17 +116,18 @@ export function saveBook(book: SavedBook): boolean {
   }
 }
 
-export function loadBook(): SavedBook | null {
+export async function loadBook(): Promise<SavedBook | null> {
   try {
-    const raw = localStorage.getItem(BOOK_KEY);
-    if (!raw) return null;
-    const book = JSON.parse(raw) as SavedBook;
-    if (book?.version !== 1 || !Array.isArray(book.sentences) || book.sentences.length === 0) {
+    const book = await activeStore.get();
+    if (!book || book.version !== 1 || !Array.isArray(book.sentences) || book.sentences.length === 0) {
       return null;
     }
-    const pos = Number(localStorage.getItem(POSITION_KEY));
-    book.position = Number.isInteger(pos) && pos >= 0 ? pos % book.sentences.length : 0;
-    return book;
+    const rawPos = localStorage.getItem(POSITION_KEY);
+    const pos = rawPos !== null && rawPos !== '' ? Number(rawPos) : book.position;
+    return {
+      ...book,
+      position: Number.isInteger(pos) && pos >= 0 ? pos % book.sentences.length : 0,
+    };
   } catch {
     return null;
   }
@@ -155,28 +183,31 @@ export function resetBookPosition(): void {
   try {
     localStorage.setItem(POSITION_KEY, '0');
   } catch {
-    // ignore 
+    // ignore
   }
 }
 
-
-export function updateBookSettings(
+export async function updateBookSettings(
   book: SavedBook,
   order: SavedBook['order'],
   perSession: number
-): SavedBook {
+): Promise<SavedBook> {
   if (book.order === order && book.perSession === perSession) return book;
-  const updated = { ...book, order, perSession };
-  saveBook(updated);
+  const updated: SavedBook = { ...book, order, perSession };
+  await saveBook(updated);
   return updated;
 }
 
-export function deleteBook(): void {
+export async function deleteBook(): Promise<void> {
   try {
-    localStorage.removeItem(BOOK_KEY);
+    await activeStore.delete();
+  } catch {
+    // ignore
+  }
+  try {
     localStorage.removeItem(POSITION_KEY);
     localStorage.setItem(SOURCE_KEY, 'text');
   } catch {
-    // ignore 
+    // ignore
   }
 }

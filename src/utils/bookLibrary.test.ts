@@ -1,18 +1,28 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SentenceItem } from '../types';
 import {
   advanceBookPosition,
   bookIndexFromId,
   createBook,
   deleteBook,
+  getSavedCustomSourceHint,
   loadBook,
   loadCustomSource,
   resetBookPosition,
+  resetBookStore,
   saveBook,
   saveCustomSource,
   sessionSentences,
+  setBookStore,
   updateBookSettings,
 } from './bookLibrary';
+import {
+  createLocalStorageBookStore,
+  createMemoryBookStore,
+  createMigratingBookStore,
+  LEGACY_BOOK_KEY,
+  type BookStore,
+} from './bookStore';
 
 const store = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -36,7 +46,14 @@ const sentences: SentenceItem[] = Array.from({ length: 10 }, (_, i) => ({
 const indices = (items: SentenceItem[]) => items.map((s) => bookIndexFromId(s.id));
 
 describe('bookLibrary', () => {
-  beforeEach(() => store.clear());
+  beforeEach(() => {
+    store.clear();
+    setBookStore(createMemoryBookStore());
+  });
+
+  afterEach(() => {
+    resetBookStore();
+  });
 
   it('Sequential: draws the next N from the saved position and wraps at the end', () => {
     const book = createBook('本', sentences, 'sequential', 4);
@@ -57,9 +74,9 @@ describe('bookLibrary', () => {
     expect(sessionSentences(createBook('本', sentences, 'sequential', 0))).toHaveLength(10);
   });
 
-  it('round-trips through storage, keeping text, readings, level and furigana lists', () => {
-    expect(saveBook(createBook('歌行燈', sentences, 'sequential', 100))).toBe(true);
-    const book = loadBook()!;
+  it('round-trips through storage, keeping text, readings, level and furigana lists', async () => {
+    expect(await saveBook(createBook('歌行燈', sentences, 'sequential', 100))).toBe(true);
+    const book = (await loadBook())!;
     const third = sessionSentences(book)[3];
     expect(book.title).toBe('歌行燈');
     expect(third).toMatchObject({
@@ -71,45 +88,46 @@ describe('bookLibrary', () => {
     });
   });
 
-  it('remembers progress across reloads and can start over', () => {
-    saveBook(createBook('本', sentences, 'sequential', 3));
+  it('remembers progress across reloads and can start over', async () => {
+    await saveBook(createBook('本', sentences, 'sequential', 3));
     advanceBookPosition(5, 10);
-    expect(loadBook()!.position).toBe(6);
-    expect(indices(sessionSentences(loadBook()!))).toEqual([6, 7, 8]);
+    expect((await loadBook())!.position).toBe(6);
+    expect(indices(sessionSentences((await loadBook())!))).toEqual([6, 7, 8]);
     advanceBookPosition(9, 10);
-    expect(loadBook()!.position).toBe(0);
+    expect((await loadBook())!.position).toBe(0);
     advanceBookPosition(4, 10);
     resetBookPosition();
-    expect(loadBook()!.position).toBe(0);
+    expect((await loadBook())!.position).toBe(0);
   });
 
-  it('custom source is "book" only when a saved book exists', () => {
+  it('custom source is "book" only when a saved book exists', async () => {
     saveCustomSource('book');
-    expect(loadCustomSource()).toBe('text');
-    saveBook(createBook('本', sentences, 'sequential', 3));
-    expect(loadCustomSource()).toBe('book');
+    expect(getSavedCustomSourceHint()).toBe('book');
+    expect(await loadCustomSource()).toBe('text');
+    await saveBook(createBook('本', sentences, 'sequential', 3));
+    expect(await loadCustomSource()).toBe('book');
   });
 
-  it('changes order / per-session without re-importing, keeping progress', () => {
-    saveBook(createBook('本', sentences, 'sequential', 3));
+  it('changes order / per-session without re-importing, keeping progress', async () => {
+    await saveBook(createBook('本', sentences, 'sequential', 3));
     advanceBookPosition(4, 10);
-    const updated = updateBookSettings(loadBook()!, 'shuffled', 5);
+    const updated = await updateBookSettings((await loadBook())!, 'shuffled', 5);
     expect(updated).toMatchObject({ order: 'shuffled', perSession: 5 });
-    const reloaded = loadBook()!;
+    const reloaded = (await loadBook())!;
     expect(reloaded).toMatchObject({ order: 'shuffled', perSession: 5, position: 5 });
     expect(sessionSentences(reloaded)).toHaveLength(5);
   });
 
-  it('removes the book and its progress, falling back to pasted text', () => {
-    saveBook(createBook('本', sentences, 'sequential', 3));
+  it('removes the book and its progress, falling back to pasted text', async () => {
+    await saveBook(createBook('本', sentences, 'sequential', 3));
     saveCustomSource('book');
     advanceBookPosition(2, 10);
-    deleteBook();
-    expect(loadBook()).toBeNull();
-    expect(loadCustomSource()).toBe('text');
+    await deleteBook();
+    expect(await loadBook()).toBeNull();
+    expect(await loadCustomSource()).toBe('text');
     // a later import starts fresh at sentence 1
-    saveBook(createBook('別の本', sentences, 'sequential', 3));
-    expect(loadBook()!.position).toBe(0);
+    await saveBook(createBook('別の本', sentences, 'sequential', 3));
+    expect((await loadBook())!.position).toBe(0);
   });
 
   it('ignores non-book, empty, and negative sentence ids', () => {
@@ -118,5 +136,60 @@ describe('bookLibrary', () => {
     expect(bookIndexFromId('book--1')).toBeNull();
     expect(bookIndexFromId('book-0')).toBe(0);
     expect(bookIndexFromId('book-12')).toBe(12);
+  });
+});
+
+describe('BookStore migration & fallback', () => {
+  beforeEach(() => store.clear());
+  afterEach(() => resetBookStore());
+
+  it('silently migrates a legacy localStorage book into the primary store and frees localStorage', async () => {
+    const legacyBook = createBook('旧保存の本', sentences, 'sequential', 5);
+    store.set(LEGACY_BOOK_KEY, JSON.stringify(legacyBook));
+
+    const primary = createMemoryBookStore();
+    const fallback = createLocalStorageBookStore();
+    setBookStore(createMigratingBookStore(primary, fallback));
+
+    const loaded = await loadBook();
+    expect(loaded?.title).toBe('旧保存の本');
+    expect((await primary.get())?.title).toBe('旧保存の本');
+    expect(store.has(LEGACY_BOOK_KEY)).toBe(false);
+  });
+
+  it('falls back to localStorage when primary (IndexedDB) is unavailable or throws', async () => {
+    const brokenPrimary: BookStore = {
+      async get() {
+        throw new Error('IndexedDB blocked');
+      },
+      async set() {
+        throw new Error('IndexedDB blocked');
+      },
+      async delete() {
+        throw new Error('IndexedDB blocked');
+      },
+    };
+    const fallback = createLocalStorageBookStore();
+    setBookStore(createMigratingBookStore(brokenPrimary, fallback));
+
+    const book = createBook('フォールバック本', sentences, 'sequential', 4);
+    expect(await saveBook(book)).toBe(true);
+    expect(store.has(LEGACY_BOOK_KEY)).toBe(true);
+    expect((await loadBook())?.title).toBe('フォールバック本');
+
+    await deleteBook();
+    expect(await loadBook()).toBeNull();
+    expect(store.has(LEGACY_BOOK_KEY)).toBe(false);
+  });
+
+  it('clears stale legacy localStorage entries when writing to primary succeeds', async () => {
+    store.set(LEGACY_BOOK_KEY, JSON.stringify(createBook('古い本', sentences, 'sequential', 2)));
+    const primary = createMemoryBookStore();
+    const fallback = createLocalStorageBookStore();
+    setBookStore(createMigratingBookStore(primary, fallback));
+
+    expect(await saveBook(createBook('新しい本', sentences, 'shuffled', 6))).toBe(true);
+    expect(store.has(LEGACY_BOOK_KEY)).toBe(false);
+    expect((await loadBook())?.title).toBe('新しい本');
   });
 });
