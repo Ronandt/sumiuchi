@@ -430,6 +430,8 @@ button:focus-visible {
 /*display popover*/
 .popover-wrap {
   position: relative;
+  display: inline-flex;
+  align-items: center;
 }
 
 .display-popover {
