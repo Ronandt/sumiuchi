@@ -104,6 +104,32 @@ describe('App flows', () => {
     expect(document.querySelector('.nav-history')?.classList.contains('is-xp')).toBe(true);
   });
 
+  it('finishes a custom line-count run early with shift+enter', async () => {
+    seed({ book: { position: 0, perSession: 4 } });
+    render(<App />);
+    await waitFor(() => expect(currentLine()).toBe('あいう'));
+
+    //nothing done yet: ignored
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'Enter', shiftKey: true });
+    });
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
+
+    await typeLine('あいう');
+    await waitFor(() => expect(currentLine()).toBe('かきく'));
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'k' });
+      fireEvent.keyDown(document.body, { key: 'Enter', shiftKey: true });
+    });
+
+    await screen.findByRole('button', { name: /Retry/ });
+    const [run] = JSON.parse(localStorage.getItem('sumiuchi_history_v1') ?? '[]');
+    expect(run.modeLabel).toBe('1文');
+    expect(run.sentencesCompleted).toBe(1);
+    expect(run.correctKeystrokes).toBe(4);
+    expect(localStorage.getItem('sumiuchi_book_position_v1')).toBe('1');
+  });
+
   it('continues a saved book from its bookmark and advances the position', async () => {
     seed({ book: { position: 1, perSession: 2 } });
     render(<App />);

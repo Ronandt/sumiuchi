@@ -54,6 +54,22 @@ describe('buildRunResult', () => {
     expect(r.kpmHistory).toEqual([100, 283]);
     expect(r.sentences?.map((s) => s.text)).toEqual(['あ', 'い']);
   });
+
+  it('labels a custom run stopped early by the lines actually done', () => {
+    const base = {
+      counters: { ...emptyCounters(), correctKeystrokes: 40, sentencesCompleted: 3 },
+      category: 'custom' as const,
+      mode: { type: 'all' as const },
+      customLineCount: 20,
+      startedAt: 1_000,
+      now: 31_000,
+      kpmSamples: [],
+      typedSentences: [],
+      reveals: [],
+    };
+    expect(buildRunResult(base).modeLabel).toBe('20文');
+    expect(buildRunResult({ ...base, endedEarly: true }).modeLabel).toBe('3文');
+  });
 });
 
 describe('queue helpers', () => {

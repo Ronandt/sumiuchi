@@ -15,7 +15,7 @@ export const CHANGELOG: ChangelogEntry[] = [
         'Much better readings for imported books and text (台詞, 明後日, 所謂 and ~600 more).',
         'Run history now keeps your last 500 runs.',
         'XP gained and level-ups now flash in the header after each run.',
-        'EPUBs: start from any sentence and pick any number of sentences per session.',
+        'EPUBs: start from any sentence and pick any number of sentences per session; end custom runs early with Shift+Enter.',
         'Major code refactor and bug fixes.',
       ],
       ja: [
@@ -23,7 +23,7 @@ export const CHANGELOG: ChangelogEntry[] = [
         '取り込んだ本・テキストの読みを大幅に改善（台詞、明後日、所謂など約600語）。',
         '履歴の保存上限を500件に拡大。',
         'ラン後にヘッダーへ獲得XPとレベルアップを表示。',
-        'EPUB：好きな文から開始、1回の文数も自由に指定できるように。',
+        'EPUB：好きな文から開始、1回の文数も自由に指定可能に。カスタムはShift+Enterで途中終了できるように。',
         '大規模なコードリファクタリングと不具合の修正。',
       ],
     },

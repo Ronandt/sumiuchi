@@ -266,14 +266,13 @@ export default function App() {
     showingResults: run.runResult !== null,
     isFinished: run.isFinished,
     msSinceFinish: run.msSinceFinish,
-    hasStarted: run.hasStarted,
-    mode,
+    canFinishEarly: run.canFinishEarly,
     inputMode: settings.inputMode,
     closeModals,
     closeDisplay: () => setShowDisplayPopover(false),
     restart: () => resetSession(),
     retry: run.retry,
-    finishEndless: () => run.finish(),
+    finishEarly: run.finishEarly,
     toggleAllFurigana: () =>
       setSettings((prev) => ({ ...prev, furigana: { ...prev.furigana, all: !prev.furigana.all } })),
     backspace: run.clearPending,
@@ -497,7 +496,8 @@ export default function App() {
             onRecordReveal={run.recordReveal}
             onRestart={() => resetSession()}
             onSkip={handleSkipSentence}
-            onFinishEndless={() => run.finish()}
+            canFinishEarly={run.canFinishEarly}
+            onFinishEarly={run.finishEarly}
           />
         )}
       </main>

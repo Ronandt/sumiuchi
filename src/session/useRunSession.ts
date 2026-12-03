@@ -54,6 +54,10 @@ type Feedback = 'click' | 'mistype' | null;
 
 /* one typing run: the queue, the engine for the current line, counters and the clock.
    callbacks read the latest options through a ref, so they're stable and never stale. */
+//shift+enter: endless always, custom line-count runs once a line is done
+const canFinishEarly = (m: SessionMode, started: boolean, completed: number) =>
+  (m.type === 'endless' && started) || (m.type === 'all' && completed > 0);
+
 export function useRunSession(options: RunSessionOptions, initialQueue: () => SentenceItem[]) {
   const opts = useRef(options);
   opts.current = options;
@@ -97,7 +101,7 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
     setQueue(next);
   };
 
-  const finish = useCallback((forcedDurationSec?: number) => {
+  const finish = useCallback((forcedDurationSec?: number, endedEarly = false) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
     const now = Date.now();
@@ -114,6 +118,7 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
       kpmSamples: kpmHistoryRef.current,
       typedSentences: typedSentencesRef.current,
       reveals: revealsRef.current,
+      endedEarly,
     });
     onFinish(result);
     setLastSentenceSource(engineRef.current.sentence.source ?? null);
@@ -240,7 +245,7 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
       const doneCount = mode.type === 'sentences' && nextCounters.sentencesCompleted >= mode.count;
       if (doneCount || isLastLine(mode, queueIndexRef.current, customSentences.length)) {
         setEngine(nextEngine);
-        finish();
+        finish(undefined, mode.type === 'all' && nextCounters.sentencesCompleted < customSentences.length);
         return;
       }
       if (sound) playSentenceComplete();
@@ -339,10 +344,20 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
     setPeekTrigger((n) => n + 1);
   }, [recordReveal]);
 
+  const finishEarly = useCallback(() => {
+    const { mode } = opts.current;
+    if (!canFinishEarly(mode, Boolean(startedAtRef.current), countersRef.current.sentencesCompleted)) return;
+    finish(undefined, mode.type === 'all');
+  }, [finish]);
+
   const skip = useCallback(() => {
     const { mode, customSentences, onLineComplete } = opts.current;
     if (isLastLine(mode, queueIndexRef.current, customSentences.length)) {
-      if (startedAtRef.current) finish();
+      if (mode.type === 'all') {
+        if (countersRef.current.sentencesCompleted > 0) finish(undefined, true);
+      } else if (startedAtRef.current) {
+        finish();
+      }
       return;
     }
     onLineComplete(engineRef.current.sentence);
@@ -384,6 +399,8 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
     beginRun,
     retry,
     finish,
+    finishEarly,
+    canFinishEarly: canFinishEarly(opts.current.mode, hasStarted, counters.sentencesCompleted),
     skip,
     typeRomaji,
     typeKana,

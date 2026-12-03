@@ -97,7 +97,9 @@ export function useProfileSync() {
   const recordAbortedChars = useCallback(
     (chars: number) => {
       if (chars <= 0) return;
+      const prevChars = profileStatsRef.current.totalChars;
       const nextProfile = recordPartialCharsInProfile(profileStatsRef.current, chars);
+      setLastXpGain({ runId: `aborted-${Date.now()}`, fromChars: prevChars, toChars: nextProfile.totalChars });
       profileStatsRef.current = nextProfile;
       saveProfileStats(nextProfile);
       setProfileStats(nextProfile);

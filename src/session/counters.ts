@@ -75,6 +75,8 @@ export interface RunSummaryInput {
   kpmSamples: number[];
   typedSentences: SentenceItem[];
   reveals: WordReveal[];
+  //custom line-count run stopped with shift+enter before its last line
+  endedEarly?: boolean;
 }
 
 export function buildRunResult({
@@ -88,6 +90,7 @@ export function buildRunResult({
   kpmSamples,
   typedSentences,
   reveals,
+  endedEarly = false,
 }: RunSummaryInput): RunResult {
   const rawSec =
     forcedDurationSec ?? Math.max(1, Math.round(((startedAt ? now - startedAt : 1000) / 1000) * 10) / 10);
@@ -112,7 +115,9 @@ export function buildRunResult({
     id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
     timestamp: now,
     category,
-    modeLabel: getModeLabel(mode, customLineCount),
+    //label by lines actually done so a short stop can't take the full session's best
+    modeLabel:
+      endedEarly && mode.type === 'all' ? `${counters.sentencesCompleted}文` : getModeLabel(mode, customLineCount),
     kpm,
     wpm: Math.round(kpm / 5),
     accuracy,

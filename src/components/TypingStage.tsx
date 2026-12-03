@@ -58,7 +58,8 @@ interface TypingStageProps {
   onRecordReveal?: (sentence: SentenceItem, segment: TextSegment) => void;
   onRestart: () => void;
   onSkip: () => void;
-  onFinishEndless: () => void;
+  canFinishEarly: boolean;
+  onFinishEarly: () => void;
 }
 
 export function TypingStage({
@@ -93,7 +94,8 @@ export function TypingStage({
   onRecordReveal,
   onRestart,
   onSkip,
-  onFinishEndless,
+  canFinishEarly,
+  onFinishEarly,
 }: TypingStageProps) {
   const t = getUiCopy(settings.language);
   const [errorFlash, setErrorFlash] = useState(false);
@@ -1069,11 +1071,11 @@ export function TypingStage({
               <span className="kbd">Tab</span>
             </span>
           </button>
-          {mode.type === 'endless' && (
+          {(mode.type === 'endless' || (mode.type === 'all' && (allLineCount ?? 0) > 1)) && (
             <>
               <span className="stage-action-sep" aria-hidden="true">·</span>
               {/*visible up front so people know how to end*/}
-              <button type="button" className="quiet-action" onClick={onFinishEndless} disabled={!hasStarted}>
+              <button type="button" className="quiet-action" onClick={onFinishEarly} disabled={!canFinishEarly}>
                 <span>{t.btnFinishEndless}</span>
                 <span className="kbd-group">
                   <span className="kbd">Shift+Enter</span>

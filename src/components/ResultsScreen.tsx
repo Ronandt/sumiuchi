@@ -431,7 +431,7 @@ export function ResultsScreen({
       <div className="results-actions">
         <div className="results-buttons">
           <button type="button" className="editorial-btn-primary" onClick={onRestart}>
-            {result.modeLabel === '1文' ? t.resultsNextSentence : t.resultsNewRun}{' '}
+            {result.modeLabel === '1文' && result.category !== 'custom' ? t.resultsNextSentence : t.resultsNewRun}{' '}
             <span className="kbd-inv">Enter</span>
           </button>
           <button type="button" className="editorial-btn-secondary" onClick={onRetry}>

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { SessionMode, UserSettings } from '../types';
+import type { UserSettings } from '../types';
 import { JIS_KANA_CODE_MAP } from '../engine/jisKanaTable';
 
 export interface GlobalKeyHandlers {
@@ -10,14 +10,13 @@ export interface GlobalKeyHandlers {
   //run ended (results may not be on screen yet)
   isFinished: () => boolean;
   msSinceFinish: () => number;
-  hasStarted: boolean;
-  mode: SessionMode;
+  canFinishEarly: boolean;
   inputMode: UserSettings['inputMode'];
   closeModals: () => void;
   closeDisplay: () => void;
   restart: () => void;
   retry: () => void;
-  finishEndless: () => void;
+  finishEarly: () => void;
   toggleAllFurigana: () => void;
   backspace: () => void;
   peek: () => void;
@@ -76,9 +75,9 @@ export function useGlobalKeys(handlers: GlobalKeyHandlers) {
 
       if (h.isFinished()) return;
 
-      if ((e.shiftKey || e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing && h.mode.type === 'endless' && h.hasStarted) {
+      if ((e.shiftKey || e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing && h.canFinishEarly) {
         e.preventDefault();
-        h.finishEndless();
+        h.finishEarly();
         return;
       }
 
