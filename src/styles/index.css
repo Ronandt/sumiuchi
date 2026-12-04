@@ -3771,6 +3771,16 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
     order: -1;
   }
 
+  /*small text links are hard to hit with a thumb: give them a full-height tap target*/
+  .stage-actions .quiet-action {
+    min-height: 40px;
+    padding: 0 8px;
+  }
+
+  .stage-action-buttons {
+    gap: 4px;
+  }
+
   .stage-actions .kbd-group,
   .app-footer .footer-shortcuts,
   .input-buffer-peek-btn .kbd,

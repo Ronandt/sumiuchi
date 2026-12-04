@@ -645,6 +645,12 @@ export function TypingStage({
     }
   }, [isTouch, isFlowMode, engineState.sentence.id, engineState.kanaIndex, settings.furigana, glideResizeTick]);
 
+  //tapping Restart/Skip would otherwise blur the hidden input: the keyboard closes and the page reflows
+  //mid-tap, which phones often treat as a cancelled tap. keeping focus also leaves the keyboard up for the next line
+  const keepSoftKeyboardOpen = (e: React.MouseEvent) => {
+    if (isSoftKeyboardInputFocused()) e.preventDefault();
+  };
+
   //keep the current character above the soft keyboard as typing moves down a long passage
   useEffect(() => {
     if (!isTouch || !isSoftKeyboardInputFocused()) return;
@@ -1146,7 +1152,7 @@ export function TypingStage({
 
       <div className="stage-actions">
         <div className="stage-action-buttons">
-          <button type="button" className="quiet-action" onClick={onRestart}>
+          <button type="button" className="quiet-action" onMouseDown={keepSoftKeyboardOpen} onClick={onRestart}>
             <span>{t.btnRestart}</span>
             <span className="kbd-group">
               <span className="kbd">Tab</span>
@@ -1156,7 +1162,7 @@ export function TypingStage({
             <>
               <span className="stage-action-sep" aria-hidden="true">·</span>
               {/*visible up front so people know how to end*/}
-              <button type="button" className="quiet-action" onClick={onFinishEarly} disabled={!canFinishEarly}>
+              <button type="button" className="quiet-action" onMouseDown={keepSoftKeyboardOpen} onClick={onFinishEarly} disabled={!canFinishEarly}>
                 <span>{t.btnFinishEndless}</span>
                 <span className="kbd-group">
                   <span className="kbd">Shift+Enter</span>
@@ -1165,7 +1171,7 @@ export function TypingStage({
             </>
           )}
           <span className="stage-action-sep" aria-hidden="true">·</span>
-          <button type="button" className="quiet-action" onClick={onSkip}>
+          <button type="button" className="quiet-action" onMouseDown={keepSoftKeyboardOpen} onClick={onSkip}>
             {t.btnSkip}
           </button>
         </div>

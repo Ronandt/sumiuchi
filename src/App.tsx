@@ -44,7 +44,13 @@ import { useRunSession } from './session/useRunSession';
 import { useGlobalKeys } from './session/useGlobalKeys';
 
 const blurActiveElement = () => {
-  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return;
+  //on phones the hidden typing inputs are what hold the soft keyboard open: keep them focused across
+  //Restart/Skip so the keyboard stays up for the next line instead of closing after every tap
+  const isTouch = window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false;
+  if (isTouch && (el.classList.contains('touch-romaji-input') || el.classList.contains('ime-hidden-input'))) return;
+  el.blur();
 };
 
 //saved category + mode, falling back to the last sentence category when custom has nothing to show
