@@ -8,6 +8,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-04',
+    items: {
+      en: [
+        'Mobile: New run / Retry are visible right after a run without scrolling.',
+        'Mobile: Restart / Skip moved above the text with bigger tap targets, and tapping them keeps the keyboard open.',
+        'Mobile: long passages now scroll with you so the keyboard no longer hides the current character.',
+      ],
+      ja: [
+        'モバイル：ラン終了後、スクロールせずに「次のラウンドへ」「もう一度」を押せるように。',
+        'モバイル：「やり直す」「スキップ」を本文の上に移動し押しやすく。タップしてもキーボードが閉じないように。',
+        'モバイル：長文でも入力位置に合わせてスクロールし、キーボードで隠れないように。',
+      ],
+    },
+  },
+  {
     date: '2026-12-03',
     items: {
       en: [
