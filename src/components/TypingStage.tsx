@@ -102,6 +102,8 @@ export function TypingStage({
   const isImeMode = settings.inputMode === 'ime';
   const isKanaMode = settings.inputMode === 'kana';
   const imeInputRef = useRef<HTMLInputElement | null>(null);
+  const standardTextRef = useRef<HTMLParagraphElement | null>(null);
+  const flowTextRef = useRef<HTMLParagraphElement | null>(null);
   const imeComposingRef = useRef(false);
   const [imeComposingText, setImeComposingText] = useState('');
 
@@ -148,14 +150,46 @@ export function TypingStage({
     touchSeenRef.current = '';
   };
 
+  //the part of the page not covered by the soft keyboard, in layout-viewport coordinates
+  const getVisibleArea = () => {
+    const vv = window.visualViewport;
+    const top = vv ? vv.offsetTop : 0;
+    const height = vv ? vv.height : window.innerHeight;
+    return { top, height, bottom: top + height };
+  };
+
+  const scrollPageBy = (delta: number) => {
+    if (Math.abs(delta) < 4) return;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollBy({ top: delta, behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+
+  //how far to scroll so the current character sits a third of the way down the visible area,
+  //or null if it is already comfortably visible (long passages otherwise run under the keyboard)
+  const getCaretScrollDelta = (offset = 0): number | null => {
+    const textEl = isFlowMode ? flowTextRef.current : standardTextRef.current;
+    const currentEl = textEl?.querySelector<HTMLElement>('[data-seg-state="current"]');
+    if (!currentEl) return null;
+    const view = getVisibleArea();
+    const rect = currentEl.getBoundingClientRect();
+    const top = rect.top - offset;
+    const bottom = rect.bottom - offset;
+    //leave room under the caret line for the romaji buffer
+    const margin = Math.min(96, view.height * 0.2);
+    if (top >= view.top + 8 && bottom <= view.bottom - margin) return null;
+    return rect.top - (view.top + view.height * 0.3);
+  };
+
   const scrollStageAboveKeyboard = (el: HTMLElement | null) => {
     if (!el) return;
     window.setTimeout(() => {
-      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      el.closest('.typing-stage')?.scrollIntoView({
-        block: 'start',
-        behavior: reduceMotion ? 'auto' : 'smooth',
-      });
+      const stage = el.closest('.typing-stage');
+      if (!stage) return;
+      const view = getVisibleArea();
+      //prefer showing the stage from its top; if the current character would then sit under the keyboard, follow it instead
+      const stageDelta = stage.getBoundingClientRect().top - (view.top + 10);
+      const caretDelta = getCaretScrollDelta(stageDelta);
+      scrollPageBy(caretDelta ?? stageDelta);
     }, 300);
   };
 
@@ -475,8 +509,6 @@ export function TypingStage({
     );
 
   // keep active line as the 2nd visible row in flow mode
-  const standardTextRef = useRef<HTMLParagraphElement | null>(null);
-  const flowTextRef = useRef<HTMLParagraphElement | null>(null);
   const glideRef = useRef<HTMLSpanElement | null>(null);
   const glideStateRef = useRef<{
     sentenceId: string;
@@ -590,6 +622,55 @@ export function TypingStage({
     peekAsFurigana,
     glideResizeTick,
   ]);
+
+  const isSoftKeyboardInputFocused = () => {
+    const active = document.activeElement;
+    return !!active && (active === touchInputRef.current || active === imeInputRef.current);
+  };
+
+  //browsers scroll a focused input back into view on every keystroke, so on touch devices the hidden
+  //input rides along with the current character; otherwise it drags the page back to the stage top
+  useLayoutEffect(() => {
+    if (!isTouch) return;
+    const textEl = isFlowMode ? flowTextRef.current : standardTextRef.current;
+    const currentEl = textEl?.querySelector<HTMLElement>('[data-seg-state="current"]');
+    for (const input of [touchInputRef.current, imeInputRef.current]) {
+      if (!input) continue;
+      const parent = input.offsetParent as HTMLElement | null;
+      if (!currentEl || !parent) {
+        input.style.top = '';
+        continue;
+      }
+      input.style.top = `${currentEl.getBoundingClientRect().top - parent.getBoundingClientRect().top}px`;
+    }
+  }, [isTouch, isFlowMode, engineState.sentence.id, engineState.kanaIndex, settings.furigana, glideResizeTick]);
+
+  //keep the current character above the soft keyboard as typing moves down a long passage
+  useEffect(() => {
+    if (!isTouch || !isSoftKeyboardInputFocused()) return;
+    const delta = getCaretScrollDelta();
+    if (delta !== null) scrollPageBy(delta);
+  }, [isTouch, touchFocused, isFlowMode, engineState.sentence.id, engineState.kanaIndex]);
+
+  //the keyboard opening (or switching to a taller layout) shrinks the visible area without any keystroke
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!isTouch || !vv) return;
+    let frame = 0;
+    const onResize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!isSoftKeyboardInputFocused()) return;
+        const delta = getCaretScrollDelta();
+        if (delta !== null) scrollPageBy(delta);
+      });
+    };
+    vv.addEventListener('resize', onResize);
+    return () => {
+      cancelAnimationFrame(frame);
+      vv.removeEventListener('resize', onResize);
+    };
+  }, [isTouch, isFlowMode]);
 
   const renderPrimaryCounter = () => {
     if (mode.type === 'time') {

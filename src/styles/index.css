@@ -1825,7 +1825,8 @@ button:focus-visible {
   .results-actions {
     order: 2;
   }
-  .results-details-grid {
+  /*KPM chart + mistyped kana: must have an explicit order or it defaults to 0 and jumps above the stats*/
+  .results-grid {
     order: 3;
   }
   .results-typed-block {
@@ -3759,6 +3760,15 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
   .app-shell.focus-active .stage-actions {
     opacity: 0.85;
     pointer-events: auto;
+  }
+
+  /*lift Restart/Skip just under the HUD so the soft keyboard never covers them*/
+  .typing-stage > .hud-bar {
+    order: -2;
+  }
+
+  .typing-stage > .stage-actions {
+    order: -1;
   }
 
   .stage-actions .kbd-group,
