@@ -446,4 +446,19 @@ describe('alignToActiveKana (words mode gaps)', () => {
       ['𠮷野家', 'よしのや'],
     ]);
   });
+
+  it('preserves ・ and punctuation anchors in alignToActiveKana (punctuation ON & OFF)', () => {
+    const text = 'さまざまな関係を形式化・公理化して調べる。';
+    const rawKana = 'さまざまなかんけいをけいしきか・こうりかしてしらべる。';
+    for (const includePunct of [true, false]) {
+      const activeKana = normalizeKana(rawKana, includePunct);
+      const segs = alignToActiveKana(text, rawKana, activeKana, includePunct);
+      const keishiki = segs.find((s) => s.text === '形式化');
+      const kouri = segs.find((s) => s.text === '公理化');
+      expect(keishiki?.reading).toBe('けいしきか');
+      expect(kouri?.reading).toBe('こうりか');
+      expect(activeKana.slice(keishiki!.kanaStart, keishiki!.kanaEnd)).toBe('けいしきか');
+      expect(activeKana.slice(kouri!.kanaStart, kouri!.kanaEnd)).toBe('こうりか');
+    }
+  });
 });

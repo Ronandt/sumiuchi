@@ -367,7 +367,7 @@ function alignProportionally(
 //normalizedKana has the word-gap spaces stripped, and without them adjacent kanji words (咄嗟　縹渺) split anywhere.
 //put the gaps back from the raw kana, shifting every gap across one or more alternate-reading swaps
 export function wordGapPositions(rawKana: string, activeKana: string, includePunctuation: boolean): number[] {
-  const parts = rawKana.split(/[ 　]/);
+  const parts = rawKana.split(/[ 　・]/);
   if (parts.length === 1) return [];
   const orig = normalizeKana(rawKana, includePunctuation);
 
@@ -425,8 +425,8 @@ export function wordGapPositions(rawKana: string, activeKana: string, includePun
 }
 
 function restoreWordGaps(rawKana: string, activeKana: string, includePunctuation: boolean): string {
-  if (!/[ 　]/.test(rawKana)) return activeKana;
   if (normalizeKana(rawKana, includePunctuation) === activeKana) return rawKana;
+  if (!/[ 　・]/.test(rawKana)) return activeKana;
   const gaps = wordGapPositions(rawKana, activeKana, includePunctuation);
   let out = '';
   let last = 0;
