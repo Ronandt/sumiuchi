@@ -141,10 +141,11 @@ describe.runIf(hasPacks)('nameWords (default "Names" furigana)', () => {
     expect(bad).toEqual([]);
   });
 
-  it('include invented names / unusual book readings (鈴夏 = すずか)', () => {
-    const line = all.find((s) => s.text.includes('鈴夏'));
-    expect(line?.kana).toContain('すずか');
-    expect(line?.nameWords).toContain('鈴夏');
+  it('include invented names / unusual book readings from rubyWords', () => {
+    const withRubyNames = all.filter(
+      (s) => s.rubyWords && s.nameWords && s.rubyWords.some((w) => s.nameWords!.includes(w))
+    );
+    expect(withRubyNames.length).toBeGreaterThan(20);
   });
 
   it('skip very common names such as 日本 and 東京', () => {

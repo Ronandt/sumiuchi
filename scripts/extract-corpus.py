@@ -296,9 +296,13 @@ TARGET_COUNTS = {
     "popular": 900,
     "literature": 900,
     "advanced": 800,
-    "long": 900,
+    "long": 600,
     "esoteric": 400,
 }
+
+PASSAGE_MIN_LEN = 140
+PASSAGE_MAX_LEN = 240
+PASSAGE_MAX_KANA = 440
 
 
 def katakana_to_hiragana(text: str) -> str:
@@ -813,8 +817,8 @@ def extract_unusual_readings(ruby_words: list[str], kana: str, tokenizer) -> lis
     """book-ruby words (2+ kanji) whose printed reading differs from sudachi (e.g. 鈴夏=すずか, 玉響=たまゆら)."""
     out: list[str] = []
     for w in ruby_words:
-        if len(KANJI_RE.findall(w)) < 2:
-            continue  #per-kanji ruby naturally differs from compound readings
+        if w in COMMON_NAMES or len(KANJI_RE.findall(w)) < 2:
+            continue  #per-kanji ruby naturally differs from compound readings; skip common names like 日本
         reading = kata_to_hira("".join(m.reading_form() for m in tokenizer.tokenize(w, SplitMode.C)))
         if KANJI_RE.search(reading):
             continue  #unknown to dict so let 'rare' furigana handle it
@@ -977,8 +981,90 @@ def discover_books(source_dir: Path, max_books: int) -> list[tuple[Path, str]]:
     return interleaved[:max_books]
 
 
+def _balanced_quotes(text: str) -> bool:
+    return (
+        not re.match(r"^[」』）、。・]", text)
+        and text.count("「") == text.count("」")
+        and text.count("『") == text.count("』")
+    )
+
+
+def build_passages_from_runs(
+    runs: list[list[tuple[str, str, int, list[str], list[str]]]],
+    group: str,
+    source_label: str,
+    seed_key: str,
+    max_passages: int = 4,
+) -> list[dict]:
+    """stitches consecutive clean sentences into 140-240 char typeracer-style passages."""
+    candidates: list[dict] = []
+    seen_texts: set[str] = set()
+    for run in runs:
+        i = 0
+        n = len(run)
+        while i < n:
+            plain_parts: list[str] = []
+            kana_parts: list[str] = []
+            ruby_cnt = 0
+            ruby_words: list[str] = []
+            name_words: list[str] = []
+            total_len = 0
+            total_kana = 0
+            j = i
+            while j < n:
+                p, k, rc, rw, nw = run[j]
+                if total_len + len(p) > PASSAGE_MAX_LEN or total_kana + len(k) > PASSAGE_MAX_KANA:
+                    break
+                plain_parts.append(p)
+                kana_parts.append(k)
+                ruby_cnt += rc
+                for w in rw:
+                    if w not in ruby_words:
+                        ruby_words.append(w)
+                for w in nw:
+                    if w not in name_words:
+                        name_words.append(w)
+                total_len += len(p)
+                total_kana += len(k)
+                j += 1
+                if total_len >= PASSAGE_MIN_LEN and len(plain_parts) >= 2:
+                    joined = "".join(plain_parts)
+                    if _balanced_quotes(joined):
+                        break
+
+            if total_len >= PASSAGE_MIN_LEN and len(plain_parts) >= 2:
+                joined_plain = "".join(plain_parts)
+                joined_kana = "".join(kana_parts)
+                if joined_plain not in seen_texts and _balanced_quotes(joined_plain):
+                    cat, diff = classify_sentence(joined_plain, joined_kana, ruby_cnt, group, name_words)
+                    if cat == "long":
+                        seen_texts.add(joined_plain)
+                        entry: dict = {
+                            "category": "long",
+                            "text": joined_plain,
+                            "kana": joined_kana,
+                            "difficulty": diff,
+                            "source": source_label,
+                        }
+                        if ruby_words:
+                            entry["rubyWords"] = ruby_words
+                        if name_words:
+                            entry["nameWords"] = name_words
+                        candidates.append(entry)
+                        i = j
+                        continue
+            i += 1
+
+    if len(candidates) > max_passages:
+        rng = random.Random(hash(seed_key) & 0xFFFFFFFF)
+        rng.shuffle(candidates)
+        candidates = candidates[:max_passages]
+    return candidates
+
+
 def extract_book_sentences(epub_path: Path, group: str, root: Path, tokenizer, max_per_book: int):
     results = []
+    passage_runs: list[list[tuple[str, str, int, list[str], list[str]]]] = []
     source_label = clean_book_source(epub_path, root)
     author_overrides = next(
         (o for author, o in AUTHOR_READING_OVERRIDES.items() if source_label.startswith(author)),
@@ -993,7 +1079,7 @@ def extract_book_sentences(epub_path: Path, group: str, root: Path, tokenizer, m
                 and not any(k in n.lower() for k in ("toc", "nav", "cover", "colophon", "okuduke", "title"))
             )
             if not xhtmls:
-                return []
+                return [], []
             
             #sample chapters evenly across long books
             if len(xhtmls) > 24:
@@ -1012,15 +1098,22 @@ def extract_book_sentences(epub_path: Path, group: str, root: Path, tokenizer, m
                 except Exception:
                     continue
 
+                current_run: list[tuple[str, str, int, list[str], list[str]]] = []
                 for para in parser.paragraphs:
-                    for sent_tokens in split_paragraph_into_sentences(para):
+                    para_sents = list(split_paragraph_into_sentences(para))
+                    if not para_sents:
+                        if len(current_run) >= 2:
+                            passage_runs.append(current_run)
+                        current_run = []
+                        continue
+                    for s_idx, sent_tokens in enumerate(para_sents):
                         built = build_hybrid_kana(sent_tokens, tokenizer, author_overrides)
                         if built is None:
+                            if len(current_run) >= 2:
+                                passage_runs.append(current_run)
+                            current_run = []
                             continue
                         plain, kana, ruby_cnt, ruby_words = built
-                        if plain in local_seen:
-                            continue
-                        local_seen.add(plain)
                         name_words = extract_name_words(plain, tokenizer)
                         for w in author_overrides:
                             if w in plain and w not in name_words:
@@ -1028,6 +1121,22 @@ def extract_book_sentences(epub_path: Path, group: str, root: Path, tokenizer, m
                         for w in extract_unusual_readings(ruby_words, kana, tokenizer):
                             if w not in name_words:
                                 name_words.append(w)
+
+                        #don't mash back-to-back dialogue paragraphs from different speakers into one passage
+                        if (
+                            s_idx == 0
+                            and current_run
+                            and current_run[-1][0].endswith("」")
+                            and plain.startswith("「")
+                        ):
+                            if len(current_run) >= 2:
+                                passage_runs.append(current_run)
+                            current_run = []
+                        current_run.append((plain, kana, ruby_cnt, ruby_words, name_words))
+
+                        if plain in local_seen or len(results) >= max_per_book * 3:
+                            continue
+                        local_seen.add(plain)
                         cat, diff = classify_sentence(plain, kana, ruby_cnt, group, name_words)
                         entry = {
                             "category": cat,
@@ -1041,32 +1150,33 @@ def extract_book_sentences(epub_path: Path, group: str, root: Path, tokenizer, m
                         if name_words:
                             entry["nameWords"] = name_words
                         results.append(entry)
-                        if len(results) >= max_per_book * 3:
-                            break
-                    if len(results) >= max_per_book * 3:
-                        break
-                if len(results) >= max_per_book * 3:
+                if len(current_run) >= 2:
+                    passage_runs.append(current_run)
+                if len(results) >= max_per_book * 3 and len(passage_runs) >= 12:
                     break
     except Exception:
-        return []
+        return [], []
 
     #cap & shuffle per book
     if len(results) > max_per_book:
         rng = random.Random(hash(str(epub_path)) & 0xFFFFFFFF)
         rng.shuffle(results)
         results = results[:max_per_book]
-    return results
+    passages = build_passages_from_runs(passage_runs, group, source_label, str(epub_path), max_passages=4)
+    return results, passages
 
 
-def extract_wiki_sentences(wiki_path: Path, tokenizer, max_per_article: int = 14) -> list[dict]:
-    """extracts clean sentences from wiki-extracts.json through the same quality gate."""
+def extract_wiki_sentences(wiki_path: Path, tokenizer, max_per_article: int = 14) -> tuple[list[dict], list[dict]]:
+    """extracts clean sentences and 140-240 char passages from wiki-extracts.json."""
     if not wiki_path.exists():
-        return []
+        return [], []
     raw_map = json.loads(wiki_path.read_text(encoding="utf-8"))
     out: list[dict] = []
+    passages_out: list[dict] = []
     for title, text in raw_map.items():
         source_label = f"Wikipedia『{title}』"
         article_items: list[dict] = []
+        para_runs: list[list[tuple[str, str, int, list[str], list[str]]]] = []
         local_seen: set[str] = set()
         for line in text.splitlines():
             line = line.strip()
@@ -1078,18 +1188,23 @@ def extract_wiki_sentences(wiki_path: Path, tokenizer, max_per_article: int = 14
             #omg parsing is so difficult and troublesome
             line = re.sub(r"（[^）]*[A-Za-z0-9][^）]*）", "", line)
             line = line.replace("\u3000", "").replace(" ", "")
+            current_run: list[tuple[str, str, int, list[str], list[str]]] = []
             for sent in re.split(r"(?<=[。！？])", line):
                 sent = sent.strip()
                 if not sent:
                     continue
                 built = build_hybrid_kana([(sent, None)], tokenizer)
                 if built is None:
+                    if len(current_run) >= 2:
+                        para_runs.append(current_run)
+                    current_run = []
                     continue
                 plain, kana, ruby_cnt, ruby_words = built
+                name_words = extract_name_words(plain, tokenizer)
+                current_run.append((plain, kana, ruby_cnt, ruby_words, name_words))
                 if plain in local_seen:
                     continue
                 local_seen.add(plain)
-                name_words = extract_name_words(plain, tokenizer)
                 cat, diff = classify_sentence(plain, kana, ruby_cnt, "science_math", name_words)
                 entry = {
                     "category": cat,
@@ -1103,12 +1218,15 @@ def extract_wiki_sentences(wiki_path: Path, tokenizer, max_per_article: int = 14
                 if name_words:
                     entry["nameWords"] = name_words
                 article_items.append(entry)
+            if len(current_run) >= 2:
+                para_runs.append(current_run)
         if len(article_items) > max_per_article:
             rng = random.Random(hash(title) & 0xFFFFFFFF)
             rng.shuffle(article_items)
             article_items = article_items[:max_per_article]
         out.extend(article_items)
-    return out
+        passages_out.extend(build_passages_from_runs(para_runs, "science_math", source_label, title, max_passages=3))
+    return out, passages_out
 
 
 def main():
@@ -1141,9 +1259,11 @@ def main():
     global_seen = set(builtin_texts)
     books_used = 0
 
-    wiki_items = extract_wiki_sentences(Path(__file__).resolve().parent / "wiki-extracts.json", tokenizer, max_per_article=14)
+    wiki_items, wiki_passages = extract_wiki_sentences(
+        Path(__file__).resolve().parent / "wiki-extracts.json", tokenizer, max_per_article=14
+    )
     wiki_added = 0
-    for item in wiki_items:
+    for item in wiki_items + wiki_passages:
         cat = item["category"]
         if len(packs[cat]) >= TARGET_COUNTS[cat]:
             continue
@@ -1152,14 +1272,14 @@ def main():
         global_seen.add(item["text"])
         packs[cat].append(item)
         wiki_added += 1
-    print(f"Added {wiki_added} verified Japanese Wikipedia sentences.", flush=True)
+    print(f"Added {wiki_added} verified Japanese Wikipedia items (incl. {len(packs['long'])} passages).", flush=True)
 
     domain_counts: dict[str, int] = {}
     for idx, (epub_path, group) in enumerate(books, 1):
         if all(len(packs[c]) >= TARGET_COUNTS[c] for c in TARGET_COUNTS):
             break
 
-        extracted = extract_book_sentences(epub_path, group, source_dir, tokenizer, args.per_book * 2)
+        extracted, book_passages = extract_book_sentences(epub_path, group, source_dir, tokenizer, args.per_book * 2)
         added_from_book = 0
         cat_added_from_book: dict[str, int] = {}
         for item in extracted:
@@ -1179,6 +1299,18 @@ def main():
             global_seen.add(item["text"])
             packs[cat].append(item)
             cat_added_from_book[cat] = cat_added_from_book.get(cat, 0) + 1
+            added_from_book += 1
+
+        for p_item in book_passages:
+            if len(packs["long"]) >= TARGET_COUNTS["long"]:
+                break
+            if cat_added_from_book.get("long", 0) >= 3:
+                break
+            if p_item["text"] in global_seen:
+                continue
+            global_seen.add(p_item["text"])
+            packs["long"].append(p_item)
+            cat_added_from_book["long"] = cat_added_from_book.get("long", 0) + 1
             added_from_book += 1
 
         if added_from_book > 0:

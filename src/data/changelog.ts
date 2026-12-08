@@ -11,11 +11,13 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-08',
     items: {
       en: [
+        'Passages (formerly Long) now features 600 coherent multi-sentence passages (140–220 chars) for TypeRacer-style runs; shorter 52+ char single sentences now flow into Everyday, Popular, Literature, and Advanced by difficulty.',
         'Mini bookshelf: save up to 5 imported EPUBs with independent bookmarks and switch between them in Custom.',
         'Google Drive sync now also syncs your Reveals history and per-mode personal bests across devices.',
         'Code-split modals and EPUB importer for a smaller, faster initial load.',
       ],
       ja: [
+        '長文モードを140〜220文字のまとまった段落（600題）に刷新し、従来の52文字以上の単文は難易度別に日常・教養・文学・上級へ統合。',
         'ミニ本棚：取り込んだEPUBを最大5冊まで独立したしおり付きで保存し、カスタムから切り替え可能に。',
         'Googleドライブ同期で、読み表示（Reveals）履歴とモード別自己ベストも端末間で同期。',
         'モーダルとEPUB取り込み処理を分割読み込みにし、初回ロードを軽量化。',

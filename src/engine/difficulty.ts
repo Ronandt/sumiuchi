@@ -137,7 +137,7 @@ export function classifySentence(
   }
 
   if (diff === 6) return { category: 'esoteric', difficulty: 6 };
-  if (length >= 52) return { category: 'long', difficulty: diff };
+  if (length >= 140) return { category: 'long', difficulty: diff };
   if (diff === 4 || diff === 5) return { category: 'advanced', difficulty: diff };
   if ((diff === 2 || diff === 3) && (nonfiction || kataCnt >= 8)) {
     return { category: 'popular', difficulty: diff };
