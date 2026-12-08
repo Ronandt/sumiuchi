@@ -1,10 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { CategoryId, RunResult, SentenceItem } from '../types';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
 import { computeNiceScale } from '../utils/profileCharts';
 import { useExitTransition } from '../utils/useExitTransition';
 import { getBestIdByMode, HistoryRunRow, HistoryTableHead } from './HistoryTable';
-import { ShareCardModal } from './ShareCardModal';
+
+const ShareCardModal = lazy(() => import('./ShareCardModal').then((m) => ({ default: m.ShareCardModal })));
 
 interface ResultsScreenProps {
   result: RunResult;
@@ -577,16 +578,18 @@ export function ResultsScreen({
         </div>
       )}
       {share.mounted && (
-        <ShareCardModal
-          result={result}
-          language={language}
-          categoryLabel={getCategoryLabel(result.category)}
-          modeLabel={displayModeLabel}
-          isNewBest={isNewBest}
-          excerpt={typedSentences[0]?.text}
-          closing={share.closing}
-          onClose={() => setShareOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <ShareCardModal
+            result={result}
+            language={language}
+            categoryLabel={getCategoryLabel(result.category)}
+            modeLabel={displayModeLabel}
+            isNewBest={isNewBest}
+            excerpt={typedSentences[0]?.text}
+            closing={share.closing}
+            onClose={() => setShareOpen(false)}
+          />
+        </Suspense>
       )}
     </section>
   );

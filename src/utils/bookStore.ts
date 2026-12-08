@@ -5,11 +5,15 @@ export interface BookStore {
   get(): Promise<SavedBook | null>;
   set(book: SavedBook): Promise<boolean>;
   delete(): Promise<void>;
+  //optional multi-book shelf operations (implemented by IndexedDB & memory stores)
+  getAll?(): Promise<SavedBook[]>;
+  put?(key: string, book: SavedBook): Promise<boolean>;
+  remove?(key: string): Promise<void>;
 }
 
 const DEFAULT_DB_NAME = 'sumiuchi_books_v1';
 const DEFAULT_STORE_NAME = 'books';
-const CURRENT_BOOK_KEY = 'current';
+export const CURRENT_BOOK_KEY = 'current';
 export const LEGACY_BOOK_KEY = 'sumiuchi_book_v1';
 
 export function isValidSavedBook(raw: unknown): raw is SavedBook {
@@ -117,6 +121,53 @@ export function createIdbBookStore(
         tx.onabort = () => reject(tx.error ?? new Error('IndexedDB delete aborted'));
       });
     },
+
+    async getAll(): Promise<SavedBook[]> {
+      const db = await openDb();
+      return new Promise<SavedBook[]>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const keysReq = store.getAllKeys();
+        const valsReq = store.getAll();
+        tx.oncomplete = () => {
+          const keys = keysReq.result ?? [];
+          const vals = valsReq.result ?? [];
+          const books: SavedBook[] = [];
+          for (let i = 0; i < vals.length; i++) {
+            const raw = vals[i];
+            if (!isValidSavedBook(raw)) continue;
+            const key = String(keys[i] ?? raw.id ?? CURRENT_BOOK_KEY);
+            books.push(raw.id ? raw : { ...raw, id: key });
+          }
+          books.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+          resolve(books);
+        };
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB readAll failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB readAll aborted'));
+      });
+    },
+
+    async put(key: string, book: SavedBook): Promise<boolean> {
+      const db = await openDb();
+      return new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).put(book, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
+      });
+    },
+
+    async remove(key: string): Promise<void> {
+      const db = await openDb();
+      return new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB delete aborted'));
+      });
+    },
   };
 }
 
@@ -156,17 +207,33 @@ export function createLocalStorageBookStore(key = LEGACY_BOOK_KEY): BookStore {
 }
 
 export function createMemoryBookStore(initial: SavedBook | null = null): BookStore {
-  let value: SavedBook | null = initial ? structuredClone(initial) : null;
+  const map = new Map<string, SavedBook>();
+  if (initial) map.set(initial.id ?? CURRENT_BOOK_KEY, structuredClone(initial));
   return {
     async get(): Promise<SavedBook | null> {
-      return value ? structuredClone(value) : null;
+      const direct = map.get(CURRENT_BOOK_KEY);
+      if (direct) return structuredClone(direct);
+      const first = [...map.values()].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0))[0];
+      return first ? structuredClone(first) : null;
     },
     async set(book: SavedBook): Promise<boolean> {
-      value = structuredClone(book);
+      map.set(CURRENT_BOOK_KEY, structuredClone(book));
       return true;
     },
     async delete(): Promise<void> {
-      value = null;
+      map.delete(CURRENT_BOOK_KEY);
+    },
+    async getAll(): Promise<SavedBook[]> {
+      return [...map.entries()]
+        .map(([k, v]) => structuredClone(v.id ? v : { ...v, id: k }))
+        .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+    },
+    async put(key: string, book: SavedBook): Promise<boolean> {
+      map.set(key, structuredClone(book));
+      return true;
+    },
+    async remove(key: string): Promise<void> {
+      map.delete(key);
     },
   };
 }
@@ -237,6 +304,76 @@ export function createMigratingBookStore(primary: BookStore, fallback: BookStore
 
     async delete(): Promise<void> {
       await Promise.allSettled([primary.delete(), fallback.delete()]);
+    },
+
+    async getAll(): Promise<SavedBook[]> {
+      let fromPrimary: SavedBook[] = [];
+      let primaryError: unknown = null;
+      try {
+        if (primary.getAll) {
+          fromPrimary = await primary.getAll();
+        } else {
+          const single = await primary.get();
+          fromPrimary = single ? [single.id ? single : { ...single, id: CURRENT_BOOK_KEY }] : [];
+        }
+      } catch (err) {
+        primaryError = err;
+      }
+
+      const fromFallback = await fallback.get();
+      if (primaryError !== null) {
+        if (fromFallback) {
+          return [fromFallback.id ? fromFallback : { ...fromFallback, id: CURRENT_BOOK_KEY }];
+        }
+        throw primaryError;
+      }
+
+      if (fromFallback) {
+        const fbId = fromFallback.id ?? CURRENT_BOOK_KEY;
+        const fbBook = fromFallback.id ? fromFallback : { ...fromFallback, id: fbId };
+        const existingIdx = fromPrimary.findIndex((b) => (b.id ?? CURRENT_BOOK_KEY) === fbId);
+        const existing = existingIdx >= 0 ? fromPrimary[existingIdx] : null;
+        if (!existing || (fbBook.savedAt ?? 0) > (existing.savedAt ?? 0)) {
+          try {
+            const migrated = primary.put
+              ? await primary.put(fbId, fbBook)
+              : await primary.set(fbBook);
+            if (migrated) await fallback.delete();
+          } catch {
+            //keep fallback copy if migration fails
+          }
+          if (existingIdx >= 0) fromPrimary[existingIdx] = fbBook;
+          else fromPrimary.unshift(fbBook);
+        } else {
+          await fallback.delete().catch(() => {});
+        }
+      }
+
+      return fromPrimary.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+    },
+
+    async put(key: string, book: SavedBook): Promise<boolean> {
+      try {
+        const ok = primary.put ? await primary.put(key, book) : await primary.set(book);
+        if (ok) {
+          await fallback.delete();
+          return true;
+        }
+      } catch {
+        //fall through to localStorage fallback
+      }
+      const savedFallback = await fallback.set(book);
+      if (savedFallback) {
+        await (primary.remove ? primary.remove(key) : primary.delete()).catch(() => {});
+      }
+      return savedFallback;
+    },
+
+    async remove(key: string): Promise<void> {
+      await Promise.allSettled([
+        primary.remove ? primary.remove(key) : primary.delete(),
+        fallback.delete(),
+      ]);
     },
   };
 }

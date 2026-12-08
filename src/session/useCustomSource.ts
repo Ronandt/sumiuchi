@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SentenceItem } from '../types';
 import {
+  MAX_SAVED_BOOKS,
   advanceBookPosition,
+  bookIdOf,
   bookIndexFromId,
   createBook,
-  deleteBook,
+  deleteBookById,
   getSavedCustomSourceHint,
   loadBook,
-  loadBookWithStatus,
+  loadBooksWithStatus,
+  saveActiveBookId,
   saveBook,
   saveCustomSource,
   sessionSentences,
@@ -22,6 +25,7 @@ import { loadCustomSentences, loadCustomText, saveCustomSentences, saveCustomTex
 export type BookOrder = SavedBook['order'];
 
 export interface BookInfo {
+  id: string;
   title: string;
   position: number;
   total: number;
@@ -32,6 +36,7 @@ export interface BookInfo {
 function describeBook(book: SavedBook | null): BookInfo | null {
   if (!book) return null;
   return {
+    id: bookIdOf(book),
     title: book.title,
     position: book.position,
     total: book.sentences.length,
@@ -63,12 +68,13 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     boot.sourceHint === 'book' ? [] : loadTextSentences().sentences
   );
 
-  //activeBook: the book feeding the custom category. savedBook: what's in storage (shown in the modal
-  //even while pasted text is active)
+  //activeBook: the book feeding the custom category. savedBook: currently selected book on the shelf
   const activeBookRef = useRef<SavedBook | null>(null);
   const savedBookRef = useRef<SavedBook | null>(null);
+  const shelfRef = useRef<SavedBook[]>([]);
   const [hasActiveBook, setHasActiveBook] = useState(false);
   const [savedBookInfo, setSavedBookInfo] = useState<BookInfo | null>(null);
+  const [savedBooks, setSavedBooks] = useState<BookInfo[]>([]);
   const mutationRef = useRef(0);
 
   const [hydrating, setHydrating] = useState(() => boot.sourceHint === 'book');
@@ -80,11 +86,13 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
 
-  const setBooks = useCallback((active: SavedBook | null, saved: SavedBook | null) => {
+  const setBooks = useCallback((active: SavedBook | null, saved: SavedBook | null, shelf?: SavedBook[]) => {
     activeBookRef.current = active;
     savedBookRef.current = saved;
+    if (shelf) shelfRef.current = shelf;
     setHasActiveBook(active !== null);
     setSavedBookInfo(describeBook(saved));
+    setSavedBooks(shelfRef.current.map((b) => describeBook(b)!));
   }, []);
 
   //a user action on the book supersedes the pending load
@@ -133,7 +141,7 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
       onReadyRef.current({ source: 'text', sentences: text.sentences });
     };
 
-    loadBookWithStatus().then((result) => {
+    loadBooksWithStatus().then((result) => {
       if (!alive || mutationRef.current !== mutationAtStart) return;
       hydratingRef.current = false;
       setHydrating(false);
@@ -146,26 +154,29 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
         return;
       }
 
-      let loaded = result.book;
+      let shelf = result.books;
+      let loaded = result.activeBook;
       const bookIsActive = getSavedCustomSourceHint() === 'book';
       if (loaded && bookIsActive && pendingOrder && pendingOrder !== loaded.order) {
         const prev = loaded;
         loaded = { ...prev, order: pendingOrder };
+        const lid = bookIdOf(loaded);
+        shelf = shelf.map((b) => (bookIdOf(b) === lid ? loaded! : b));
         void updateBookSettings(prev, pendingOrder, prev.perSession);
       }
 
       if (!bookIsActive) {
-        setBooks(activeBookRef.current, loaded);
+        setBooks(activeBookRef.current, loaded, shelf);
         return;
       }
       if (loaded) {
-        setBooks(loaded, loaded);
+        setBooks(loaded, loaded, shelf);
         const drawn = sessionSentences(loaded);
         setSentences(drawn);
         onReadyRef.current({ source: 'book', sentences: drawn });
       } else {
         //only deactivate the book source when the store confirms no book exists
-        setBooks(null, null);
+        setBooks(null, null, []);
         saveCustomSource('text');
         fallBackToText(true);
       }
@@ -196,9 +207,12 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     const book = activeBookRef.current;
     const index = bookIndexFromId(sentence.id);
     if (!book || index === null || book.order !== 'sequential') return;
+    const id = bookIdOf(book);
     book.position = (index + 1) % book.sentences.length;
-    advanceBookPosition(index, book.sentences.length);
+    advanceBookPosition(index, book.sentences.length, id);
+    shelfRef.current = shelfRef.current.map((b) => (bookIdOf(b) === id ? book : b));
     setSavedBookInfo(describeBook(book));
+    setSavedBooks(shelfRef.current.map((b) => describeBook(b)!));
   }, []);
 
   const applyText = useCallback(
@@ -221,7 +235,11 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
       //even if storage is blocked, this session still works in memory
       void saveBook(book);
       saveCustomSource('book');
-      setBooks(book, book);
+      const nextShelf = [
+        book,
+        ...shelfRef.current.filter((b) => b.title !== book.title && bookIdOf(b) !== bookIdOf(book)),
+      ].slice(0, MAX_SAVED_BOOKS);
+      setBooks(book, book, nextShelf);
       return book;
     },
     [supersedeLoad, setBooks]
@@ -229,12 +247,24 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
 
   //null when a newer book action superseded this one while the book was loading
   const continueBook = useCallback(
-    async (startAt: number | null, draw?: { order: BookOrder; perSession: number }): Promise<SavedBook | null> => {
+    async (
+      startAt: number | null,
+      draw?: { order: BookOrder; perSession: number },
+      bookId?: string
+    ): Promise<SavedBook | null> => {
       const mutation = supersedeLoad();
-      let book = activeBookRef.current ?? savedBookRef.current ?? (await loadBook());
+      let book =
+        (bookId ? shelfRef.current.find((b) => bookIdOf(b) === bookId) : null) ??
+        activeBookRef.current ??
+        savedBookRef.current ??
+        (await loadBook());
       if (!book || mutationRef.current !== mutation) return null;
+      const id = bookIdOf(book);
+      saveActiveBookId(id);
       if (startAt !== null) {
-        book = { ...book, position: setBookPosition(startAt, book.sentences.length) };
+        book = { ...book, position: setBookPosition(startAt, book.sentences.length, id) };
+      } else {
+        setBookPosition(book.position, book.sentences.length, id);
       }
       if (draw) {
         const prev = book;
@@ -242,22 +272,45 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
         void updateBookSettings(prev, draw.order, draw.perSession);
       }
       saveCustomSource('book');
-      setBooks(book, book);
+      const nextShelf = [book, ...shelfRef.current.filter((b) => bookIdOf(b) !== id)];
+      setBooks(book, book, nextShelf);
       return book;
     },
     [supersedeLoad, setBooks]
   );
 
-  //returns the pasted-text lines the custom category falls back to
-  const removeBook = useCallback((): SentenceItem[] => {
-    supersedeLoad();
-    void deleteBook();
-    setBooks(null, null);
-    const text = loadTextSentences();
-    setSentences(text.sentences);
-    if (!text.cached) rebuildReadings();
-    return text.sentences;
-  }, [supersedeLoad, setBooks, rebuildReadings]);
+  //removes a book from the shelf; returns remaining active book (if switched) or pasted-text fallback
+  const removeBook = useCallback(
+    (bookId?: string): { nextBook: SavedBook | null; fallbackText: SentenceItem[] } => {
+      supersedeLoad();
+      const targetId =
+        bookId ??
+        (savedBookRef.current ? bookIdOf(savedBookRef.current) : null) ??
+        (activeBookRef.current ? bookIdOf(activeBookRef.current) : null);
+      const remaining = targetId
+        ? shelfRef.current.filter((b) => bookIdOf(b) !== targetId)
+        : [];
+      const wasActive = activeBookRef.current !== null && bookIdOf(activeBookRef.current) === targetId;
+      const nextSaved = remaining[0] ?? null;
+      const nextActive = wasActive ? nextSaved : activeBookRef.current;
+
+      if (targetId) {
+        void deleteBookById(targetId, nextActive);
+      }
+      setBooks(nextActive, nextActive ?? nextSaved, remaining);
+
+      if (nextActive) {
+        const drawn = sessionSentences(nextActive);
+        if (wasActive) setSentences(drawn);
+        return { nextBook: wasActive ? nextActive : null, fallbackText: [] };
+      }
+      const text = loadTextSentences();
+      setSentences(text.sentences);
+      if (!text.cached) rebuildReadings();
+      return { nextBook: null, fallbackText: text.sentences };
+    },
+    [supersedeLoad, setBooks, rebuildReadings]
+  );
 
   const setBookOrder = useCallback(
     (order: BookOrder) => {
@@ -268,9 +321,11 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
       }
       const prev = activeBookRef.current;
       if (!prev) return;
+      const id = bookIdOf(prev);
       const updated: SavedBook = { ...prev, order };
       mutationRef.current += 1;
-      setBooks(updated, updated);
+      const nextShelf = shelfRef.current.map((b) => (bookIdOf(b) === id ? updated : b));
+      setBooks(updated, updated, nextShelf);
       void updateBookSettings(prev, order, prev.perSession);
     },
     [setBooks]
@@ -279,10 +334,13 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
   //retry runs never use the book: drop the loading gate but let hydration still land
   const liftLoadingGate = useCallback(() => setHydrating(false), []);
 
-  const getBookSentence = useCallback(
-    (index: number) => (activeBookRef.current ?? savedBookRef.current)?.sentences[index]?.t ?? null,
-    []
-  );
+  const getBookSentence = useCallback((index: number, bookId?: string) => {
+    const target =
+      (bookId ? shelfRef.current.find((b) => bookIdOf(b) === bookId) : null) ??
+      activeBookRef.current ??
+      savedBookRef.current;
+    return target?.sentences[index]?.t ?? null;
+  }, []);
 
   return {
     rawText,
@@ -291,6 +349,7 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     hasActiveBook,
     activeBookInfo: hasActiveBook ? savedBookInfo : null,
     savedBookInfo,
+    savedBooks,
     isBookActive: () => activeBookRef.current !== null,
     drawBookSession,
     drawBookContinuation,

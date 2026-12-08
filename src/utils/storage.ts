@@ -184,6 +184,30 @@ export function loadPersonalBests(): PersonalBestsMap {
   }
 }
 
+export function savePersonalBests(bests: PersonalBestsMap): void {
+  try {
+    localStorage.setItem(BESTS_KEY, JSON.stringify(bests));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function mergePersonalBests(
+  local: PersonalBestsMap,
+  remote: PersonalBestsMap
+): PersonalBestsMap {
+  const merged: PersonalBestsMap = { ...local };
+  for (const [rawKey, best] of Object.entries(remote)) {
+    if (!isValidPersonalBest(best)) continue;
+    const sep = rawKey.indexOf(':');
+    const key = sep === -1 ? rawKey : `${migrateCategoryId(rawKey.slice(0, sep))}${rawKey.slice(sep)}`;
+    if (!Object.hasOwn(merged, key) || best.kpm > merged[key].kpm) {
+      merged[key] = best;
+    }
+  }
+  return merged;
+}
+
 export function getBestKey(category: string, modeLabel: string): string {
   return `${category}:${modeLabel}`;
 }

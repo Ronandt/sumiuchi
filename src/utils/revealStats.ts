@@ -1,4 +1,5 @@
 import type { RunResult } from '../types';
+import type { SyncedRevealsMap } from './profileStats';
 
 export interface RevealCount {
   vocab: string;
@@ -7,7 +8,10 @@ export interface RevealCount {
   level: number | null;
 }
 
-export function getRevealCounts(history: readonly RunResult[]): RevealCount[] {
+export function getRevealCounts(
+  history: readonly RunResult[],
+  synced?: SyncedRevealsMap
+): RevealCount[] {
   const counts = new Map<string, RevealCount>();
 
   for (const run of history) {
@@ -38,6 +42,24 @@ export function getRevealCounts(history: readonly RunResult[]): RevealCount[] {
       const level = reveal.difficulty ?? sentenceLevels.get(reveal.sentenceText);
       if (level !== undefined && (entry.level === null || level < entry.level)) {
         entry.level = level;
+      }
+    }
+  }
+
+  if (synced) {
+    for (const [key, s] of Object.entries(synced)) {
+      const tab = key.indexOf('\t');
+      if (tab <= 0 || tab >= key.length - 1 || !s || s.count <= 0) continue;
+      const vocab = key.slice(0, tab);
+      const furigana = key.slice(tab + 1);
+      const existing = counts.get(key);
+      if (!existing) {
+        counts.set(key, { vocab, furigana, count: s.count, level: s.level });
+      } else {
+        existing.count = Math.max(existing.count, s.count);
+        if (s.level !== null && (existing.level === null || s.level < existing.level)) {
+          existing.level = s.level;
+        }
       }
     }
   }

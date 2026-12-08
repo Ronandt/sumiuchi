@@ -3,6 +3,7 @@ import type { RunResult } from '../types';
 import {
   computeLevel,
   EMPTY_PROFILE,
+  enrichProfileForSync,
   getAverageKpm,
   getAverageWpm,
   loadProfileStats,
@@ -11,6 +12,7 @@ import {
   recordRunInProfile,
   saveProfileStats,
 } from './profileStats';
+import { savePersonalBests, saveRunResult } from './storage';
 
 const store = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -138,5 +140,60 @@ describe('profileStats', () => {
     const loaded = loadProfileStats();
     expect(loaded.totalChars).toBe(450);
     expect(loaded.bestWpm).toBe(64);
+  });
+
+  it('merges synced personal bests and reveals conflict-free across devices', () => {
+    const local = {
+      ...EMPTY_PROFILE,
+      totalRuns: 2,
+      bests: {
+        'everyday:30s': { kpm: 320, wpm: 64, accuracy: 97, timestamp: 1000 },
+        'words:60s': { kpm: 250, wpm: 50, accuracy: 95, timestamp: 1000 },
+      },
+      reveals: {
+        '日本\tにほん': { count: 3, level: 2 },
+        '猫\tねこ': { count: 1, level: null },
+      },
+    };
+    const remote = {
+      ...EMPTY_PROFILE,
+      totalRuns: 3,
+      bests: {
+        'everyday:30s': { kpm: 350, wpm: 70, accuracy: 99, timestamp: 2000 },
+        'literary:60s': { kpm: 290, wpm: 58, accuracy: 96, timestamp: 2000 },
+      },
+      reveals: {
+        '日本\tにほん': { count: 5, level: 1 },
+        '猫\tねこ': { count: 1, level: 0 },
+        '学校\tがっこう': { count: 2, level: 2 },
+      },
+    };
+
+    const merged = mergeProfileStats(local, remote);
+    expect(merged).toEqual(mergeProfileStats(remote, local));
+    expect(merged.bests?.['everyday:30s'].kpm).toBe(350);
+    expect(merged.bests?.['words:60s'].kpm).toBe(250);
+    expect(merged.bests?.['literary:60s'].kpm).toBe(290);
+    expect(merged.reveals?.['日本\tにほん']).toEqual({ count: 5, level: 1 });
+    expect(merged.reveals?.['猫\tねこ']).toEqual({ count: 1, level: 0 });
+    expect(merged.reveals?.['学校\tがっこう']).toEqual({ count: 2, level: 2 });
+  });
+
+  it('enriches profile for Drive sync from local bests and run history reveals', () => {
+    savePersonalBests({
+      'everyday:30s': { kpm: 310, wpm: 62, accuracy: 98, timestamp: 1500 },
+    });
+    saveRunResult(
+      fakeRun({
+        reveals: [
+          { sentenceText: '日本を読む。', vocab: '日本', furigana: 'にほん', difficulty: 2 },
+          { sentenceText: '日本を読む。', vocab: '日本', furigana: 'にほん', difficulty: 2 },
+        ],
+      })
+    );
+
+    const enriched = enrichProfileForSync(EMPTY_PROFILE);
+    expect(enriched.bests?.['everyday:30s'].kpm).toBe(310);
+    expect(enriched.reveals?.['日本\tにほん']).toEqual({ count: 2, level: 2 });
   });
 });

@@ -3,6 +3,7 @@ import type { BookOrder } from '../../session/useCustomSource';
 import { toAsciiDigits } from './EpubControls';
 
 export interface SavedBookSummary {
+  id: string;
   title: string;
   position: number;
   total: number;
@@ -12,13 +13,15 @@ export interface SavedBookSummary {
 
 interface SavedBookPanelProps {
   book: SavedBookSummary;
+  books?: SavedBookSummary[];
+  onSelectBook?: (bookId: string) => void;
   //order picked in the draw controls below (may differ from the saved one)
   order: BookOrder;
   startInput: string;
   onStartInputChange: (value: string) => void;
   isEn: boolean;
   drawControls: ReactNode;
-  getBookSentence?: (index: number) => string | null;
+  getBookSentence?: (index: number, bookId?: string) => string | null;
   //startAt: 0-based sentence to resume from, or null to keep the bookmark
   onContinue: (startAt: number | null) => void;
   onDelete: () => void;
@@ -27,6 +30,8 @@ interface SavedBookPanelProps {
 //the imported book: pick a start sentence (sequential only), tweak the draw, continue or remove
 export function SavedBookPanel({
   book,
+  books = [],
+  onSelectBook,
   order,
   startInput,
   onStartInputChange,
@@ -43,11 +48,40 @@ export function SavedBookPanel({
   const startIndex = Number.isInteger(parsed) && parsed >= 1 && total > 0 ? Math.min(parsed, total) - 1 : position;
   const sequential = order === 'sequential';
   const startMoved = sequential && startIndex !== position;
-  const preview = total > 0 ? (getBookSentence?.(startIndex) ?? null) : null;
+  const preview = total > 0 ? (getBookSentence?.(startIndex, book.id) ?? null) : null;
   const startNote = startMoved ? (isEn ? 'starts here' : '開始') : isEn ? 'picks up where you stopped' : '再開';
 
   return (
     <div className="epub-continue" data-epub-continue="true">
+      {books.length > 1 && onSelectBook && (
+        <div
+          className="epub-shelf"
+          role="group"
+          aria-label={isEn ? 'Saved books' : '保存した本'}
+          data-epub-shelf="true"
+        >
+          {books.map((b) => {
+            const active = b.id === book.id;
+            return (
+              <button
+                key={b.id}
+                type="button"
+                className={`epub-shelf-item ${active ? 'active' : ''}`}
+                aria-pressed={active}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  onSelectBook(b.id);
+                }}
+              >
+                <span className="epub-shelf-title">{b.title}</span>
+                <span className="epub-shelf-pos">
+                  {b.position}/{b.total}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="epub-continue-main">
         <span className="epub-filename">{book.title}</span>
         {sequential ? (

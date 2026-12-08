@@ -73,4 +73,20 @@ describe('getRevealCounts', () => {
     ]);
   });
 
+  it('merges synced reveals with local history taking max count and lowest level', () => {
+    const history = [
+      run('1', [reveal('日本', 'にほん', 2), reveal('猫', 'ねこ', 1)]),
+    ];
+    const synced = {
+      '日本\tにほん': { count: 4, level: 1 },
+      '学校\tがっこう': { count: 2, level: 2 },
+    };
+
+    expect(getRevealCounts(history, synced)).toEqual([
+      { vocab: '日本', furigana: 'にほん', count: 4, level: 1 },
+      { vocab: '学校', furigana: 'がっこう', count: 2, level: 2 },
+      { vocab: '猫', furigana: 'ねこ', count: 1, level: 1 },
+    ]);
+  });
+
 });

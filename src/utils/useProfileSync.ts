@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunResult } from '../types';
 import {
+  enrichProfileForSync,
   loadProfileStats,
   recordPartialCharsInProfile,
   recordRunInProfile,
@@ -8,6 +9,12 @@ import {
   type ProfileStats,
   type XpGain,
 } from './profileStats';
+import {
+  loadPersonalBests,
+  mergePersonalBests,
+  savePersonalBests,
+  type PersonalBestsMap,
+} from './storage';
 import {
   getLinkedGoogleUser,
   getTokenExpiresAt,
@@ -19,8 +26,10 @@ import {
 } from './googleDriveSync';
 
 //manages local profile progression stats and Google Drive AppData sync lifecycle
-export function useProfileSync() {
+export function useProfileSync(onBestsMerged?: (bests: PersonalBestsMap) => void) {
   const [profileStats, setProfileStats] = useState<ProfileStats>(() => loadProfileStats());
+  const onBestsMergedRef = useRef(onBestsMerged);
+  onBestsMergedRef.current = onBestsMerged;
   const [googleUser, setGoogleUser] = useState<GoogleUserInfo | null>(() => getLinkedGoogleUser());
   const [syncPaused, setSyncPaused] = useState(
     () => getLinkedGoogleUser() !== null && getTokenExpiresAt() <= Date.now() + 30_000
@@ -35,6 +44,17 @@ export function useProfileSync() {
   const syncGenRef = useRef(0);
   const syncInFlightRef = useRef(0);
 
+  const applyMergedProfile = useCallback((merged: ProfileStats) => {
+    profileStatsRef.current = merged;
+    saveProfileStats(merged);
+    setProfileStats(merged);
+    if (merged.bests && Object.keys(merged.bests).length > 0) {
+      const nextBests = mergePersonalBests(loadPersonalBests(), merged.bests);
+      savePersonalBests(nextBests);
+      onBestsMergedRef.current?.(nextBests);
+    }
+  }, []);
+
   //upload after a run; local stats are already saved, so failures flip the label to paused and surface non-expiry errors
   const syncProfileInBackground = useCallback((nextProfile: ProfileStats) => {
     if (getTokenExpiresAt() === 0) {
@@ -44,13 +64,11 @@ export function useProfileSync() {
     const gen = syncGenRef.current;
     syncInFlightRef.current += 1;
     setSyncBusy(true);
-    pushProfileIfSignedIn(nextProfile)
+    pushProfileIfSignedIn(enrichProfileForSync(nextProfile))
       .then((merged) => {
         if (syncGenRef.current !== gen) return;
         if (merged) {
-          profileStatsRef.current = merged;
-          saveProfileStats(merged);
-          setProfileStats(merged);
+          applyMergedProfile(merged);
           setSyncError(null);
         } else {
           setSyncPaused(true);
@@ -67,7 +85,7 @@ export function useProfileSync() {
         syncInFlightRef.current = Math.max(0, syncInFlightRef.current - 1);
         if (syncInFlightRef.current === 0) setSyncBusy(false);
       });
-  }, []);
+  }, [applyMergedProfile]);
 
   //flip to paused the moment the hour-long token runs out, so "Synced" is never stale
   useEffect(() => {
@@ -114,11 +132,9 @@ export function useProfileSync() {
     setSyncBusy(true);
     setSyncError(null);
     try {
-      const { user, merged } = await signInAndSyncProfile(profileStatsRef.current);
+      const { user, merged } = await signInAndSyncProfile(enrichProfileForSync(profileStatsRef.current));
       if (syncGenRef.current !== gen) return;
-      profileStatsRef.current = merged;
-      saveProfileStats(merged);
-      setProfileStats(merged);
+      applyMergedProfile(merged);
       setGoogleUser(user);
       setSyncPaused(false);
       setTokenExpiresAt(getTokenExpiresAt());
@@ -132,7 +148,7 @@ export function useProfileSync() {
       syncInFlightRef.current = Math.max(0, syncInFlightRef.current - 1);
       if (syncInFlightRef.current === 0) setSyncBusy(false);
     }
-  }, []);
+  }, [applyMergedProfile]);
 
   const handleGoogleSignOut = useCallback(() => {
     syncGenRef.current += 1;

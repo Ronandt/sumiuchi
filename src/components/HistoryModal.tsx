@@ -94,7 +94,10 @@ export function HistoryModal({
   const avgWpm = getAverageWpm(profileStats);
   const avgKpm = getAverageKpm(profileStats);
   const driveSyncEnabled = isGoogleSyncConfigured();
-  const revealedWords = useMemo(() => getRevealCounts(history), [history]);
+  const revealedWords = useMemo(
+    () => getRevealCounts(history, profileStats.reveals),
+    [history, profileStats.reveals]
+  );
 
   const selectTab = (next: HistoryTab) => {
     setTab(next);

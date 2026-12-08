@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  importEpubFile,
-  type EpubExtractOptions,
-  type EpubImportResult,
-  type EpubImportStage,
+import type {
+  EpubExtractOptions,
+  EpubImportResult,
+  EpubImportStage,
 } from '../../utils/epubImporter';
 
 //parses the picked epub, re-running (debounced) when the file or extraction filters change.
@@ -25,9 +24,12 @@ export function useEpubImport(isEn: boolean, { minLength, maxLength, skipAteji }
     const timer = window.setTimeout(() => {
       if (cancelled) return;
       setStage('dict');
-      importEpubFile(file, { minLength, maxLength, skipAteji }, (s) => {
-        if (!cancelled) setStage(s);
-      })
+      import('../../utils/epubImporter')
+        .then(({ importEpubFile }) =>
+          importEpubFile(file, { minLength, maxLength, skipAteji }, (s) => {
+            if (!cancelled) setStage(s);
+          })
+        )
         .then((res) => {
           if (cancelled) return;
           setStage(null);

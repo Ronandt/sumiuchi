@@ -1,5 +1,6 @@
 import type { SentenceItem } from '../types';
 import {
+  CURRENT_BOOK_KEY,
   createIdbBookStore,
   createLocalStorageBookStore,
   createMigratingBookStore,
@@ -8,10 +9,12 @@ import {
 
 export type { BookStore } from './bookStore';
 
-//the most recently imported EPUB saved so it survives reloads and so Sequential
-//practice continues where you stopped
+export const MAX_SAVED_BOOKS = 5;
+
+//saved EPUB book stored in IndexedDB so Sequential practice continues where you stopped
 export interface SavedBook {
   version: 1;
+  id?: string;
   title: string;
   order: 'sequential' | 'shuffled';
   //no of sentences drawn per session (NOTE TO SELF: 0 = ALL)
@@ -36,6 +39,8 @@ interface CompactSentence {
 const SOURCE_KEY = 'sumiuchi_custom_source_v1';
 //stored separately so saving progress doesn't rewrite the whole book
 const POSITION_KEY = 'sumiuchi_book_position_v1';
+const POSITIONS_MAP_KEY = 'sumiuchi_book_positions_v1';
+const ACTIVE_BOOK_ID_KEY = 'sumiuchi_active_book_id_v1';
 const ID_PREFIX = 'book-';
 
 export type CustomSource = 'text' | 'book';
@@ -43,6 +48,55 @@ export type CustomSource = 'text' | 'book';
 export type LoadBookResult =
   | { ok: true; book: SavedBook | null }
   | { ok: false; error: unknown };
+
+export type LoadBooksResult =
+  | { ok: true; books: SavedBook[]; activeBook: SavedBook | null }
+  | { ok: false; error: unknown };
+
+export function bookIdOf(book: Pick<SavedBook, 'id'>): string {
+  return book.id ?? CURRENT_BOOK_KEY;
+}
+
+function loadPositionsMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(POSITIONS_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isInteger(v) && v >= 0) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function savePositionsMap(map: Record<string, number>): void {
+  try {
+    localStorage.setItem(POSITIONS_MAP_KEY, JSON.stringify(map));
+  } catch {
+    //ignore storage errors
+  }
+}
+
+function getSavedActiveBookId(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_BOOK_ID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveBookId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(ACTIVE_BOOK_ID_KEY, id);
+    else localStorage.removeItem(ACTIVE_BOOK_ID_KEY);
+  } catch {
+    //ignore storage errors
+  }
+}
 
 function createDefaultBookStore(): BookStore {
   return createMigratingBookStore(createIdbBookStore(), createLocalStorageBookStore());
@@ -106,13 +160,15 @@ export function createBook(
   order: SavedBook['order'],
   perSession: number
 ): SavedBook {
+  const savedAt = nextSavedAt();
   return {
     version: 1,
+    id: `b-${savedAt}-${Math.random().toString(36).slice(2, 6)}`,
     title,
     order,
     perSession,
     position: 0,
-    savedAt: nextSavedAt(),
+    savedAt,
     sentences: sentences.map((s) => ({
       t: s.text,
       k: s.kana,
@@ -142,12 +198,52 @@ export function saveBook(
     }
   }
   const stamped: SavedBook = { ...book, savedAt: nextSavedAt() };
+  const id = bookIdOf(stamped);
+  if (writePosition) {
+    saveActiveBookId(id);
+    const map = loadPositionsMap();
+    map[id] = stamped.position;
+    savePositionsMap(map);
+  }
   return enqueueBookOp(async () => {
     let ok = false;
     try {
-      ok = await activeStore.set(stamped);
+      ok = activeStore.put ? await activeStore.put(id, stamped) : await activeStore.set(stamped);
     } catch {
       ok = false;
+    }
+    if (ok && activeStore.getAll && activeStore.remove) {
+      //evict older duplicate-title copies and cap the shelf at MAX_SAVED_BOOKS
+      try {
+        const all = await activeStore.getAll();
+        const toRemove = new Set<string>();
+        const kept: SavedBook[] = [];
+        for (const existing of all) {
+          const eid = bookIdOf(existing);
+          if (eid === id) {
+            kept.push(existing);
+            continue;
+          }
+          if (existing.title === stamped.title) {
+            toRemove.add(eid);
+            continue;
+          }
+          kept.push(existing);
+        }
+        for (const extra of kept.slice(MAX_SAVED_BOOKS)) {
+          toRemove.add(bookIdOf(extra));
+        }
+        if (toRemove.size > 0) {
+          const map = loadPositionsMap();
+          for (const rid of toRemove) {
+            await activeStore.remove(rid).catch(() => {});
+            delete map[rid];
+          }
+          savePositionsMap(map);
+        }
+      } catch {
+        //non-fatal shelf pruning error
+      }
     }
     if (!ok && writtenPosition !== null) {
       //the previously stored book is still the one on disk: give it back its own position,
@@ -165,26 +261,54 @@ export function saveBook(
   });
 }
 
-export function loadBookWithStatus(): Promise<LoadBookResult> {
-  return enqueueBookOp(async (): Promise<LoadBookResult> => {
+function hydrateBookPosition(
+  book: SavedBook,
+  activeId: string | null,
+  positionsMap: Record<string, number>,
+  legacyPos: number | null
+): SavedBook {
+  const id = bookIdOf(book);
+  const total = book.sentences.length;
+  let pos: number | undefined = positionsMap[id];
+  if (pos === undefined && (id === activeId || activeId === null) && legacyPos !== null) {
+    pos = legacyPos;
+  }
+  const resolved = pos !== undefined && Number.isInteger(pos) && pos >= 0 ? pos % total : book.position % total;
+  return { ...book, id, position: resolved };
+}
+
+export function loadBooksWithStatus(): Promise<LoadBooksResult> {
+  return enqueueBookOp(async (): Promise<LoadBooksResult> => {
     try {
-      const book = await activeStore.get();
-      if (!book || book.version !== 1 || !Array.isArray(book.sentences) || book.sentences.length === 0) {
-        return { ok: true, book: null };
+      const rawBooks = activeStore.getAll
+        ? await activeStore.getAll()
+        : await activeStore.get().then((b) => (b ? [b] : []));
+      const valid = rawBooks.filter(
+        (b) => b && b.version === 1 && Array.isArray(b.sentences) && b.sentences.length > 0
+      );
+      if (valid.length === 0) {
+        return { ok: true, books: [], activeBook: null };
       }
+      const activeId = getSavedActiveBookId();
+      const positionsMap = loadPositionsMap();
       const rawPos = localStorage.getItem(POSITION_KEY);
-      const pos = rawPos !== null && rawPos !== '' ? Number(rawPos) : book.position;
-      return {
-        ok: true,
-        book: {
-          ...book,
-          position: Number.isInteger(pos) && pos >= 0 ? pos % book.sentences.length : 0,
-        },
-      };
+      const parsedPos = rawPos !== null && rawPos !== '' ? Number(rawPos) : NaN;
+      const legacyPos = Number.isInteger(parsedPos) && parsedPos >= 0 ? parsedPos : null;
+
+      const books = valid.map((b) => hydrateBookPosition(b, activeId, positionsMap, legacyPos));
+      const activeBook =
+        (activeId ? books.find((b) => bookIdOf(b) === activeId) : null) ?? books[0] ?? null;
+      return { ok: true, books, activeBook };
     } catch (error) {
       return { ok: false, error };
     }
   });
+}
+
+export function loadBookWithStatus(): Promise<LoadBookResult> {
+  return loadBooksWithStatus().then((res) =>
+    res.ok ? { ok: true, book: res.activeBook } : { ok: false, error: res.error }
+  );
 }
 
 export async function loadBook(): Promise<SavedBook | null> {
@@ -235,23 +359,29 @@ export function sessionSentences(
 }
 
 //wraps out-of-range positions into the book, like sessionSentences does
-export function setBookPosition(position: number, total: number): number {
+export function setBookPosition(position: number, total: number, bookId?: string): number {
   const size = Math.max(1, Math.floor(total));
   const pos = ((Math.floor(position) % size) + size) % size;
   try {
     localStorage.setItem(POSITION_KEY, String(pos));
+    const targetId = bookId ?? getSavedActiveBookId();
+    if (targetId) {
+      const map = loadPositionsMap();
+      map[targetId] = pos;
+      savePositionsMap(map);
+    }
   } catch {
     // ignore storage errors
   }
   return pos;
 }
 
-export function advanceBookPosition(index: number, total: number): void {
-  setBookPosition(index + 1, total);
+export function advanceBookPosition(index: number, total: number, bookId?: string): void {
+  setBookPosition(index + 1, total, bookId);
 }
 
-export function resetBookPosition(): void {
-  setBookPosition(0, 1);
+export function resetBookPosition(bookId?: string): void {
+  setBookPosition(0, 1, bookId);
 }
 
 export async function updateBookSettings(
@@ -266,16 +396,51 @@ export async function updateBookSettings(
   return updated;
 }
 
+export function deleteBookById(id: string, nextActive?: SavedBook | null): Promise<void> {
+  try {
+    const map = loadPositionsMap();
+    delete map[id];
+    savePositionsMap(map);
+    if (nextActive) {
+      const nextId = bookIdOf(nextActive);
+      saveActiveBookId(nextId);
+      localStorage.setItem(POSITION_KEY, String(nextActive.position));
+    } else if (getSavedActiveBookId() === id || !nextActive) {
+      localStorage.removeItem(POSITION_KEY);
+      saveActiveBookId(null);
+      localStorage.setItem(SOURCE_KEY, 'text');
+    }
+  } catch {
+    // ignore
+  }
+  return enqueueBookOp(async () => {
+    try {
+      if (activeStore.remove) await activeStore.remove(id);
+      else await activeStore.delete();
+    } catch {
+      // ignore
+    }
+  });
+}
+
 export function deleteBook(): Promise<void> {
   //clear localStorage keys synchronously so a slow IDB delete can never undo a subsequent import
+  const activeId = getSavedActiveBookId();
   try {
     localStorage.removeItem(POSITION_KEY);
+    saveActiveBookId(null);
+    if (activeId) {
+      const map = loadPositionsMap();
+      delete map[activeId];
+      savePositionsMap(map);
+    }
     localStorage.setItem(SOURCE_KEY, 'text');
   } catch {
     // ignore
   }
   return enqueueBookOp(async () => {
     try {
+      if (activeId && activeStore.remove) await activeStore.remove(activeId);
       await activeStore.delete();
     } catch {
       // ignore

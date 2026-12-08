@@ -2,13 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SentenceItem } from '../types';
 import {
   advanceBookPosition,
+  bookIdOf,
   bookIndexFromId,
   createBook,
   deleteBook,
+  deleteBookById,
   getSavedCustomSourceHint,
   loadBook,
+  loadBooksWithStatus,
   loadBookWithStatus,
   loadCustomSource,
+  MAX_SAVED_BOOKS,
   resetBookPosition,
   resetBookStore,
   saveBook,
@@ -474,5 +478,68 @@ describe('saveBook position rollback on failure', () => {
     release(false);
     expect(await pending).toBe(false);
     expect(store.get(POSITION_KEY)).toBe('3');
+  });
+});
+
+describe('multi-book shelf', () => {
+  beforeEach(() => {
+    store.clear();
+    setBookStore(createMemoryBookStore());
+  });
+  afterEach(() => resetBookStore());
+
+  it('stores multiple books with independent bookmarks and caps the shelf at MAX_SAVED_BOOKS', async () => {
+    const ids: string[] = [];
+    for (let i = 1; i <= MAX_SAVED_BOOKS + 2; i++) {
+      const b = createBook(`本${i}`, sentences, 'sequential', 5);
+      expect(await saveBook(b)).toBe(true);
+      const id = bookIdOf(b);
+      ids.push(id);
+      setBookPosition(i % sentences.length, sentences.length, id);
+    }
+
+    const res = await loadBooksWithStatus();
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.books).toHaveLength(MAX_SAVED_BOOKS);
+    //newest first, oldest two evicted
+    expect(res.books.map((b) => b.title)).toEqual(['本7', '本6', '本5', '本4', '本3']);
+    expect(res.activeBook?.title).toBe('本7');
+    //each surviving book kept its own bookmark
+    expect(res.books.map((b) => b.position)).toEqual([7, 6, 5, 4, 3]);
+  });
+
+  it('replaces an existing book with the same title instead of duplicating it', async () => {
+    const a = createBook('吾輩は猫である', sentences, 'sequential', 5);
+    await saveBook(a);
+    const b = createBook('坊っちゃん', sentences, 'sequential', 5);
+    await saveBook(b);
+    const a2 = createBook('吾輩は猫である', sentences.slice(0, 5), 'shuffled', 3);
+    await saveBook(a2);
+
+    const res = await loadBooksWithStatus();
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.books).toHaveLength(2);
+    expect(res.books.map((x) => x.title)).toEqual(['吾輩は猫である', '坊っちゃん']);
+    expect(res.books[0].sentences).toHaveLength(5);
+  });
+
+  it('deleteBookById removes only that book and promotes the next remaining book', async () => {
+    const a = createBook('一冊目', sentences, 'sequential', 5);
+    await saveBook(a);
+    setBookPosition(3, sentences.length, bookIdOf(a));
+
+    const b = createBook('二冊目', sentences, 'sequential', 5);
+    await saveBook(b);
+    setBookPosition(6, sentences.length, bookIdOf(b));
+
+    await deleteBookById(bookIdOf(b), a);
+    const res = await loadBooksWithStatus();
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.books).toHaveLength(1);
+    expect(res.activeBook?.title).toBe('一冊目');
+    expect(res.activeBook?.position).toBe(3);
   });
 });

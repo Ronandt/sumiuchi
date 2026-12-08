@@ -1,7 +1,22 @@
 import type { RunResult } from '../types';
-import { loadHistory } from './storage';
+import {
+  getBestKey,
+  loadHistory,
+  loadPersonalBests,
+  mergePersonalBests,
+  type PersonalBest,
+  type PersonalBestsMap,
+} from './storage';
 
 const PROFILE_KEY = 'sumiuchi_profile_v1';
+const MAX_SYNCED_REVEALS = 1000;
+
+export interface SyncedRevealEntry {
+  count: number;
+  level: number | null;
+}
+
+export type SyncedRevealsMap = Record<string, SyncedRevealEntry>;
 
 export interface ProfileStats {
   version: 1;
@@ -12,6 +27,8 @@ export interface ProfileStats {
   kpmSum: number;
   wpmSum: number;
   updatedAt: number;
+  bests?: PersonalBestsMap;
+  reveals?: SyncedRevealsMap;
 }
 
 //xp is correct keystrokes, so a run's gain is its totalChars delta
@@ -84,7 +101,101 @@ export function recordPartialCharsInProfile(stats: ProfileStats, chars: number):
   };
 }
 
+function minLevel(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
+}
+
+function capRevealsMap(map: SyncedRevealsMap): SyncedRevealsMap {
+  const entries = Object.entries(map);
+  if (entries.length <= MAX_SYNCED_REVEALS) return map;
+  entries.sort((a, b) => b[1].count - a[1].count);
+  return Object.fromEntries(entries.slice(0, MAX_SYNCED_REVEALS));
+}
+
+export function mergeSyncedReveals(
+  a?: SyncedRevealsMap,
+  b?: SyncedRevealsMap
+): SyncedRevealsMap | undefined {
+  if (!a && !b) return undefined;
+  const out: SyncedRevealsMap = {};
+  for (const src of [a, b]) {
+    if (!src) continue;
+    for (const [key, entry] of Object.entries(src)) {
+      if (!key.includes('\t') || !entry || typeof entry.count !== 'number' || entry.count <= 0) continue;
+      const lvl =
+        typeof entry.level === 'number' && Number.isInteger(entry.level) && entry.level >= 0 && entry.level <= 6
+          ? entry.level
+          : null;
+      const prev = out[key];
+      if (!prev) {
+        out[key] = { count: Math.floor(entry.count), level: lvl };
+      } else {
+        out[key] = {
+          count: Math.max(prev.count, Math.floor(entry.count)),
+          level: minLevel(prev.level, lvl),
+        };
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? capRevealsMap(out) : undefined;
+}
+
+export function buildSyncedRevealsFromHistory(history: readonly RunResult[]): SyncedRevealsMap {
+  const out: SyncedRevealsMap = {};
+  for (const run of history) {
+    const reveals = Array.isArray(run.reveals) ? run.reveals : [];
+    if (reveals.length === 0) continue;
+    const sentenceLevels = new Map(
+      (run.sentences ?? []).map((s) => [s.text, s.difficulty] as const)
+    );
+    for (const r of reveals) {
+      if (!r.vocab || !r.furigana) continue;
+      const key = `${r.vocab}\t${r.furigana}`;
+      const lvl = r.difficulty ?? sentenceLevels.get(r.sentenceText) ?? null;
+      const prev = out[key];
+      if (!prev) out[key] = { count: 1, level: lvl };
+      else out[key] = { count: prev.count + 1, level: minLevel(prev.level, lvl) };
+    }
+  }
+  return capRevealsMap(out);
+}
+
 export function recordRunInProfile(stats: ProfileStats, run: RunResult): ProfileStats {
+  const bestEntry: PersonalBest = {
+    kpm: run.kpm,
+    wpm: run.wpm,
+    accuracy: run.accuracy,
+    timestamp: run.timestamp,
+  };
+  const nextBests = stats.bests ? { ...stats.bests } : undefined;
+  if (nextBests) {
+    const modeKey = getBestKey(run.category, run.modeLabel);
+    if (!Object.hasOwn(nextBests, modeKey) || run.kpm > nextBests[modeKey].kpm) {
+      nextBests[modeKey] = bestEntry;
+    }
+    if (!Object.hasOwn(nextBests, 'overall') || run.kpm > nextBests['overall'].kpm) {
+      nextBests['overall'] = bestEntry;
+    }
+  }
+
+  let nextReveals = stats.reveals;
+  if (Array.isArray(run.reveals) && run.reveals.length > 0) {
+    const updated: SyncedRevealsMap = { ...(stats.reveals ?? {}) };
+    const sentenceLevels = new Map((run.sentences ?? []).map((s) => [s.text, s.difficulty] as const));
+    for (const r of run.reveals) {
+      if (!r.vocab || !r.furigana) continue;
+      const key = `${r.vocab}\t${r.furigana}`;
+      const lvl = r.difficulty ?? sentenceLevels.get(r.sentenceText) ?? null;
+      const prev = updated[key];
+      updated[key] = prev
+        ? { count: prev.count + 1, level: minLevel(prev.level, lvl) }
+        : { count: 1, level: lvl };
+    }
+    nextReveals = capRevealsMap(updated);
+  }
+
   return {
     version: 1,
     totalChars: stats.totalChars + Math.max(0, run.correctKeystrokes),
@@ -94,6 +205,24 @@ export function recordRunInProfile(stats: ProfileStats, run: RunResult): Profile
     kpmSum: stats.kpmSum + run.kpm,
     wpmSum: stats.wpmSum + run.wpm,
     updatedAt: Math.max(Date.now(), stats.updatedAt),
+    ...(nextBests && Object.keys(nextBests).length > 0 ? { bests: nextBests } : {}),
+    ...(nextReveals && Object.keys(nextReveals).length > 0 ? { reveals: nextReveals } : {}),
+  };
+}
+
+//fold local bests & history reveals into profile before a Drive sync
+export function enrichProfileForSync(
+  stats: ProfileStats,
+  localBests: PersonalBestsMap = loadPersonalBests(),
+  localHistory: readonly RunResult[] = loadHistory()
+): ProfileStats {
+  const mergedBests = mergePersonalBests(stats.bests ?? {}, localBests);
+  const historyReveals = buildSyncedRevealsFromHistory(localHistory);
+  const mergedReveals = mergeSyncedReveals(stats.reveals, historyReveals);
+  return {
+    ...stats,
+    ...(Object.keys(mergedBests).length > 0 ? { bests: mergedBests } : {}),
+    ...(mergedReveals ? { reveals: mergedReveals } : {}),
   };
 }
 
@@ -118,6 +247,12 @@ export function mergeProfileStats(local: ProfileStats, remote: ProfileStats): Pr
     wpmSum = Math.max(local.wpmSum, remote.wpmSum);
   }
 
+  const mergedBests =
+    local.bests || remote.bests
+      ? mergePersonalBests(local.bests ?? {}, remote.bests ?? {})
+      : undefined;
+  const mergedReveals = mergeSyncedReveals(local.reveals, remote.reveals);
+
   return {
     version: 1,
     totalChars: Math.max(local.totalChars, remote.totalChars),
@@ -127,6 +262,8 @@ export function mergeProfileStats(local: ProfileStats, remote: ProfileStats): Pr
     kpmSum,
     wpmSum,
     updatedAt: Math.max(local.updatedAt, remote.updatedAt),
+    ...(mergedBests && Object.keys(mergedBests).length > 0 ? { bests: mergedBests } : {}),
+    ...(mergedReveals ? { reveals: mergedReveals } : {}),
   };
 }
 
@@ -134,6 +271,14 @@ export function normalizeProfileStats(raw: unknown): ProfileStats {
   if (!raw || typeof raw !== 'object') return { ...EMPTY_PROFILE };
   const p = raw as Partial<ProfileStats>;
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  const bests =
+    p.bests && typeof p.bests === 'object' && !Array.isArray(p.bests)
+      ? mergePersonalBests({}, p.bests)
+      : undefined;
+  const reveals =
+    p.reveals && typeof p.reveals === 'object' && !Array.isArray(p.reveals)
+      ? mergeSyncedReveals(p.reveals)
+      : undefined;
   return {
     version: 1,
     totalChars: Math.floor(num(p.totalChars)),
@@ -143,6 +288,8 @@ export function normalizeProfileStats(raw: unknown): ProfileStats {
     kpmSum: Math.round(num(p.kpmSum)),
     wpmSum: Math.round(num(p.wpmSum)),
     updatedAt: Math.floor(num(p.updatedAt)),
+    ...(bests && Object.keys(bests).length > 0 ? { bests } : {}),
+    ...(reveals ? { reveals } : {}),
   };
 }
 

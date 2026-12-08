@@ -8,6 +8,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-08',
+    items: {
+      en: [
+        'Mini bookshelf: save up to 5 imported EPUBs with independent bookmarks and switch between them in Custom.',
+        'Google Drive sync now also syncs your Reveals history and per-mode personal bests across devices.',
+        'Code-split modals and EPUB importer for a smaller, faster initial load.',
+      ],
+      ja: [
+        'ミニ本棚：取り込んだEPUBを最大5冊まで独立したしおり付きで保存し、カスタムから切り替え可能に。',
+        'Googleドライブ同期で、読み表示（Reveals）履歴とモード別自己ベストも端末間で同期。',
+        'モーダルとEPUB取り込み処理を分割読み込みにし、初回ロードを軽量化。',
+      ],
+    },
+  },
+  {
     date: '2026-12-04',
     items: {
       en: [

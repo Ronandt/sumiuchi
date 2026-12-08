@@ -15,8 +15,9 @@ export type { SavedBookSummary };
 interface CustomTextModalProps {
   initialText: string;
   initialTab?: 'text' | 'epub';
-  //previously imported book if any
+  //previously imported book(s) if any
   savedBook?: SavedBookSummary | null;
+  savedBooks?: SavedBookSummary[];
   language: UiLanguage;
   mixCustomIntoAll: boolean;
   onToggleMixCustom: (enabled: boolean) => void;
@@ -25,11 +26,12 @@ interface CustomTextModalProps {
   //startAt: 0-based sentence to resume from, or null to keep the saved bookmark
   onContinueBook: (
     startAt: number | null,
-    drawSettings?: { order: 'sequential' | 'shuffled'; perSession: number }
+    drawSettings?: { order: 'sequential' | 'shuffled'; perSession: number },
+    bookId?: string
   ) => void;
   //text of a saved-book sentence, for the start-line preview
-  getBookSentence?: (index: number) => string | null;
-  onDeleteBook: () => void;
+  getBookSentence?: (index: number, bookId?: string) => string | null;
+  onDeleteBook: (bookId?: string) => void;
   onClose: () => void;
   //true while closing fade plays
   closing?: boolean;
@@ -42,6 +44,7 @@ export function CustomTextModal({
   initialText,
   initialTab = 'text',
   savedBook = null,
+  savedBooks = [],
   language,
   mixCustomIntoAll,
   onToggleMixCustom,
@@ -63,23 +66,42 @@ export function CustomTextModal({
   const trapTab = useModalFocusTrap(cardRef, bodyRef);
   const [tab, setTab] = useState<CustomTab>(initialTab);
 
+  const [selectedBookId, setSelectedBookId] = useState<string | null>(savedBook?.id ?? null);
+  const activeSavedBook =
+    (selectedBookId ? savedBooks.find((b) => b.id === selectedBookId) : null) ??
+    savedBook ??
+    savedBooks[0] ??
+    null;
+
   const draft = useCustomTextDraft(initialText, isEn, closing, onApply);
   const [epubOptions, setEpubOptions] = useState<EpubImportOptions>({
-    order: savedBook?.order ?? 'sequential',
+    order: activeSavedBook?.order ?? 'sequential',
     minLength: 15,
     maxLength: 75,
-    maxSentences: savedBook && Number.isInteger(savedBook.perSession) && savedBook.perSession >= 0 ? savedBook.perSession : 20,
+    maxSentences:
+      activeSavedBook && Number.isInteger(activeSavedBook.perSession) && activeSavedBook.perSession >= 0
+        ? activeSavedBook.perSession
+        : 20,
     skipAteji: true,
   });
   const epub = useEpubImport(isEn, epubOptions);
-  const [startInput, setStartInput] = useState(String((savedBook?.position ?? 0) + 1));
-  //sync when the book finishes loading or its bookmark moves while the modal is open
+  const [startInput, setStartInput] = useState(String((activeSavedBook?.position ?? 0) + 1));
+  //sync when the selected book changes, finishes loading, or its bookmark moves while open
   useEffect(() => {
-    if (savedBook) setStartInput(String(savedBook.position + 1));
-  }, [savedBook?.position]);
+    if (!activeSavedBook) return;
+    setStartInput(String(activeSavedBook.position + 1));
+    setEpubOptions((prev) => ({
+      ...prev,
+      order: activeSavedBook.order,
+      maxSentences:
+        Number.isInteger(activeSavedBook.perSession) && activeSavedBook.perSession >= 0
+          ? activeSavedBook.perSession
+          : prev.maxSentences,
+    }));
+  }, [activeSavedBook?.id, activeSavedBook?.position]);
 
   //show the saved book until a new file is dropped
-  const continuing = Boolean(savedBook) && !epub.file;
+  const continuing = Boolean(activeSavedBook) && !epub.file;
   const drawSettings = { order: epubOptions.order, perSession: epubOptions.maxSentences };
   const drawControls = <EpubDrawControls options={epubOptions} setOptions={setEpubOptions} isEn={isEn} />;
 
@@ -155,18 +177,20 @@ export function CustomTextModal({
               <CustomTextPanel draft={draft} isEn={isEn} t={t} />
             ) : (
               <div className="epub-panel">
-                {continuing && savedBook && (
+                {continuing && activeSavedBook && (
                   <>
                     <SavedBookPanel
-                      book={savedBook}
+                      book={activeSavedBook}
+                      books={savedBooks}
+                      onSelectBook={setSelectedBookId}
                       order={epubOptions.order}
                       startInput={startInput}
                       onStartInputChange={setStartInput}
                       isEn={isEn}
                       drawControls={drawControls}
                       getBookSentence={getBookSentence}
-                      onContinue={(startAt) => onContinueBook(startAt, drawSettings)}
-                      onDelete={onDeleteBook}
+                      onContinue={(startAt) => onContinueBook(startAt, drawSettings, activeSavedBook.id)}
+                      onDelete={() => onDeleteBook(activeSavedBook.id)}
                     />
                     <div className="epub-or-divider" aria-hidden="true">
                       <span>{isEn ? 'or import a different book' : 'または別の本をインポート'}</span>
