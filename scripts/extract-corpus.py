@@ -609,6 +609,19 @@ def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
             #一|回生 and 一|回目 split before the counter but still geminate
             kana_out.append("いっ")
         elif (
+            surf == "万"
+            and m_idx + 1 < len(morphemes)
+            and morphemes[m_idx + 1].surface() == "人受け"
+        ):
+            #sudachi splits 万人受け into 万(ヨロズ)|人受け(ヒトウケ)
+            kana_out.append("ばん")
+        elif (
+            surf == "人受け"
+            and m_idx > 0
+            and morphemes[m_idx - 1].surface() == "万"
+        ):
+            kana_out.append("にんうけ")
+        elif (
             surf == "踵"
             and m_idx + 2 < len(morphemes)
             and morphemes[m_idx + 1].surface() == "を"

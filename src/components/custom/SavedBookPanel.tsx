@@ -13,8 +13,6 @@ export interface SavedBookSummary {
 
 interface SavedBookPanelProps {
   book: SavedBookSummary;
-  books?: SavedBookSummary[];
-  onSelectBook?: (bookId: string) => void;
   //order picked in the draw controls below (may differ from the saved one)
   order: BookOrder;
   startInput: string;
@@ -30,8 +28,6 @@ interface SavedBookPanelProps {
 //the imported book: pick a start sentence (sequential only), tweak the draw, continue or remove
 export function SavedBookPanel({
   book,
-  books = [],
-  onSelectBook,
   order,
   startInput,
   onStartInputChange,
@@ -53,35 +49,6 @@ export function SavedBookPanel({
 
   return (
     <div className="epub-continue" data-epub-continue="true">
-      {books.length > 1 && onSelectBook && (
-        <div
-          className="epub-shelf"
-          role="group"
-          aria-label={isEn ? 'Saved books' : '保存した本'}
-          data-epub-shelf="true"
-        >
-          {books.map((b) => {
-            const active = b.id === book.id;
-            return (
-              <button
-                key={b.id}
-                type="button"
-                className={`epub-shelf-item ${active ? 'active' : ''}`}
-                aria-pressed={active}
-                onClick={() => {
-                  setConfirmDelete(false);
-                  onSelectBook(b.id);
-                }}
-              >
-                <span className="epub-shelf-title">{b.title}</span>
-                <span className="epub-shelf-pos">
-                  {b.position}/{b.total}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
       <div className="epub-continue-main">
         <span className="epub-filename">{book.title}</span>
         {sequential ? (

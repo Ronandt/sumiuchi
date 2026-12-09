@@ -71,6 +71,13 @@ export function useEpubImport(isEn: boolean, { minLength, maxLength, skipAteji }
     setFile(picked);
   };
 
+  const clear = () => {
+    setFile(null);
+    setStage(null);
+    setResult(null);
+    setError(null);
+  };
+
   const stageLabel =
     stage === 'dict'
       ? isEn
@@ -86,5 +93,5 @@ export function useEpubImport(isEn: boolean, { minLength, maxLength, skipAteji }
             : '本文から文を抽出中…'
           : null;
 
-  return { file, pick, result, error, stageLabel };
+  return { file, pick, clear, result, error, stageLabel };
 }

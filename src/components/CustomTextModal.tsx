@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { SentenceItem } from '../types';
 import type { EpubImportOptions, EpubImportResult } from '../utils/epubImporter';
+import { MAX_SAVED_BOOKS } from '../utils/bookLibrary';
 import { getUiCopy, type UiLanguage } from '../utils/i18n';
 import { getNextTabOnKeyDown, useModalFocusTrap } from '../utils/useModalFocusTrap';
 import { CustomTextPanel } from './custom/CustomTextPanel';
@@ -177,12 +178,41 @@ export function CustomTextModal({
               <CustomTextPanel draft={draft} isEn={isEn} t={t} />
             ) : (
               <div className="epub-panel">
+                {(savedBooks.length > 1 || (savedBooks.length === 1 && Boolean(epub.file))) && (
+                  <div
+                    className="epub-shelf"
+                    role="group"
+                    aria-label={isEn ? 'Saved books' : '保存した本'}
+                    data-epub-shelf="true"
+                  >
+                    {savedBooks.map((b) => {
+                      const active = continuing && b.id === activeSavedBook?.id;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          className={`epub-shelf-item ${active ? 'active' : ''}`}
+                          aria-pressed={active}
+                          onClick={() => {
+                            if (epub.file) epub.clear();
+                            setSelectedBookId(b.id);
+                          }}
+                        >
+                          <span className="epub-shelf-title">{b.title}</span>
+                          <span className="epub-shelf-pos">
+                            {b.position}/{b.total}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {continuing && activeSavedBook && (
                   <>
                     <SavedBookPanel
+                      key={activeSavedBook.id}
                       book={activeSavedBook}
-                      books={savedBooks}
-                      onSelectBook={setSelectedBookId}
                       order={epubOptions.order}
                       startInput={startInput}
                       onStartInputChange={setStartInput}
@@ -193,7 +223,15 @@ export function CustomTextModal({
                       onDelete={() => onDeleteBook(activeSavedBook.id)}
                     />
                     <div className="epub-or-divider" aria-hidden="true">
-                      <span>{isEn ? 'or import a different book' : 'または別の本をインポート'}</span>
+                      <span>
+                        {savedBooks.length >= MAX_SAVED_BOOKS
+                          ? isEn
+                            ? `or add another book (replaces oldest at ${MAX_SAVED_BOOKS})`
+                            : `または別の本を追加（上限${MAX_SAVED_BOOKS}冊・古い本を上書き）`
+                          : isEn
+                            ? `or add another book (up to ${MAX_SAVED_BOOKS})`
+                            : `または別の本を追加（最大${MAX_SAVED_BOOKS}冊）`}
+                      </span>
                     </div>
                   </>
                 )}
