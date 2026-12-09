@@ -8,6 +8,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-09',
+    items: {
+      en: [
+        'EPUB bookshelf now stays visible while importing another book, showing a preview tab you can cancel by clicking any saved book.',
+        'Fixed furigana and highlight alignment across middle dots (・) and punctuation, plus reading fixes (万人受け, 延齢措置).',
+      ],
+      ja: [
+        'EPUBの追加インポート中も本棚を表示したままにし、プレビュータブから保存済みの本へ戻せるように。',
+        '中黒（・）や句読点まわりのふりがな・ハイライト位置ズレと、いくつかの読み（万人受け・延齢措置など）を修正。',
+      ],
+    },
+  },
+  {
     date: '2026-12-08',
     items: {
       en: [
