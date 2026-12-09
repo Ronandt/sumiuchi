@@ -205,6 +205,20 @@ export function CustomTextModal({
                         </button>
                       );
                     })}
+                    {epub.file && (
+                      <button
+                        type="button"
+                        className="epub-shelf-item active"
+                        aria-pressed={true}
+                      >
+                        <span className="epub-shelf-title">
+                          + {epub.result?.title ?? epub.file.name.replace(/\.epub$/i, '')}
+                        </span>
+                        <span className="epub-shelf-pos">
+                          {epub.result ? `0/${bookTotal}` : '…'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 )}
 
