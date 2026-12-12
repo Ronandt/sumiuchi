@@ -120,7 +120,10 @@ export function readTokens(
     const tok = tokens[i];
     const reading = readings[i];
     const surf = tok.surface_form;
-    if (KANA_ONLY_RE.test(surf)) {
+    if (surf === '不足' && i > 0 && tokens[i - 1].pos === '名詞') {
+      //X不足 (カルシウム不足, 栄養不足) voices to ぶそく; standalone 〜が不足 stays ふそく
+      parts.push('ぶそく');
+    } else if (KANA_ONLY_RE.test(surf)) {
       parts.push(surf);
     } else if (KATAKANA_ONLY_RE.test(surf)) {
       parts.push(katakanaToHiragana(surf));

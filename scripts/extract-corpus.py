@@ -146,6 +146,7 @@ RENDAKU_AFTER_NOUN = {
     "付け": "づけ",
     "付ける": "づける",
     "好み": "ごのみ",
+    "不足": "ぶそく",
 }
 
 #tokenizer-independent word readings, shared with the app's kuromoji overrides (scripts/build-reading-overrides.ts)

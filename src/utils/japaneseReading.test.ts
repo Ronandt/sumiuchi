@@ -121,6 +121,12 @@ describe('readTokens overrides', () => {
   it('can be turned off', () => {
     expect(readTokens('台詞', tokenizer, { overrides: false })?.kana).toBe('だいし');
   });
+
+  it('voices compound suffix 不足 to ぶそく while keeping standalone 不足 as ふそく', () => {
+    expect(read('カルシウム不足')).toBe('かるしうむぶそく');
+    expect(read('睡眠不足になる')).toBe('すいみんぶそくになる');
+    expect(read('人員の不足が深刻だ')).toBe('じんいんのふそくがしんこくだ');
+  });
 });
 
 const TYPEABLE_HIRA_RE = /^[\u3041-\u308D\u308F\u3092-\u3094ー]+$/;
