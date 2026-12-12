@@ -180,11 +180,12 @@ export function createBook(
 }
 
 //returns false if both IndexedDB and localStorage fallback fail (e.g. quota exceeded)
+//prune: false skips the shelf cleanup (reads every book) when only an existing book's settings changed
 export function saveBook(
   book: SavedBook,
-  options: { writePosition?: boolean } = {}
+  options: { writePosition?: boolean; prune?: boolean } = {}
 ): Promise<boolean> {
-  const { writePosition = true } = options;
+  const { writePosition = true, prune = true } = options;
   //write initial position synchronously before async IDB work so in-flight typing progress is never clobbered
   let previousPosition: string | null = null;
   let writtenPosition: string | null = null;
@@ -212,7 +213,7 @@ export function saveBook(
     } catch {
       ok = false;
     }
-    if (ok && activeStore.getAll && activeStore.remove) {
+    if (ok && prune && activeStore.getAll && activeStore.remove) {
       //evict older duplicate-title copies and cap the shelf at MAX_SAVED_BOOKS
       try {
         const all = await activeStore.getAll();
@@ -392,7 +393,7 @@ export async function updateBookSettings(
   if (book.order === order && book.perSession === perSession) return book;
   const updated: SavedBook = { ...book, order, perSession };
   //settings-only save must not overwrite POSITION_KEY (which may be reset or advanced concurrently)
-  await saveBook(updated, { writePosition: false });
+  await saveBook(updated, { writePosition: false, prune: false });
   return updated;
 }
 

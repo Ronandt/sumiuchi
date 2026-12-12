@@ -137,9 +137,15 @@ PROPER_NOUN_STOPLIST = {
     "状態", "状況", "関係", "存在", "意識", "気持ち",
 }
 
-#special cases (e.g お菓子作り)
+#special cases (e.g お菓子作り, ビニール袋, 文字通り, 基礎付け, 地味好み)
 RENDAKU_AFTER_NOUN = {
     "作り": "づくり",
+    "袋": "ぶくろ",
+    "通り": "どおり",
+    "噺": "ばなし",
+    "付け": "づけ",
+    "付ける": "づける",
+    "好み": "ごのみ",
 }
 
 #tokenizer-independent word readings, shared with the app's kuromoji overrides (scripts/build-reading-overrides.ts)
@@ -149,11 +155,38 @@ SUDACHI_READING_QUIRKS = {
     #sudachi dictionary reads 一回 as いちかい (wtf), should be いっかい.
     "一回": "いっかい",
     "訳し": "やくし",
+    #sudachi splits 熱力学的 as 熱力|学的 so 熱力学 alone wouldn't match
+    "熱力学的": "ねつりきがくてき",
 }
 WORD_READING_OVERRIDES = {
     **json.loads(WORD_READINGS_PATH.read_text(encoding="utf-8")),
     **SUDACHI_READING_QUIRKS,
 }
+
+
+def override_prefixes(table: dict[str, str]) -> set[str]:
+    return {k[:i] for k in table for i in range(1, len(k) + 1)}
+
+
+WORD_READING_PREFIXES = override_prefixes(WORD_READING_OVERRIDES)
+
+
+def match_override(morphemes, start: int, limit: int, table: dict[str, str], prefixes: set[str]):
+    """longest run of whole morphemes from start that's an override key (sudachi splits compounds like 熱力|学).
+    returns (next morpheme idx, end offset, kana) or none."""
+    buf = ""
+    best = None
+    for j in range(start, len(morphemes)):
+        mj = morphemes[j]
+        if mj.end() > limit:
+            break
+        buf += mj.surface()
+        if buf not in prefixes:
+            break
+        if buf in table:
+            best = (j + 1, mj.end(), table[buf])
+    return best
+
 
 #per-sentence reading fixes from a manual proofread, keyed by sha1(text)[:16] so no book text sits in the repo.
 #value is a list of [wrong, right] kana pairs, or null to drop the sentence entirely
@@ -175,11 +208,14 @@ def apply_reading_fixes(plain: str, kana: str) -> str | None:
         kana = kana.replace(wrong, right)
     return kana
 
-#character names whose reading differs from the dictionary word, applied only to books whose source label starts with the author
+#character names whose reading differs from the dictionary word, applied only to books whose source label contains the author
 AUTHOR_READING_OVERRIDES = {
-    "西尾維新": {
-        "撫子": "なでこ",
-    },
+    "西尾維新": {"撫子": "なでこ"},
+    "日向夏": {"猫猫": "まおまお"},
+    "米澤穂信": {"小佐内": "おさない"},
+    "筒井康隆": {"一夫": "かずお", "和子": "かずこ"},
+    "谷崎潤一郎": {"お遊": "おゆう"},
+    "村上春樹": {"免色": "めんしき"},
 }
 
 KYUUJITAI_CHARS = set(
@@ -449,6 +485,7 @@ def normalize_ruby_reading(base: str, rt: str, tokenizer) -> str | None:
 
 def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
     """builds (plain, kana, ruby_count, ruby_words) from publisher ruby + sudachi, or returns none."""
+    extra_prefixes = override_prefixes(extra_overrides) if extra_overrides else set()
     plain_parts = []
     ruby_spans = []
     ruby_words: list[str] = []
@@ -590,15 +627,23 @@ def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
         if m_start != cursor:
             return None
 
+        ruby_limit = ruby_spans[ruby_idx][0] if ruby_idx < len(ruby_spans) else len(plain)
+
+        ov_match = (
+            extra_overrides and match_override(morphemes, m_idx, ruby_limit, extra_overrides, extra_prefixes)
+        ) or match_override(morphemes, m_idx, ruby_limit, WORD_READING_OVERRIDES, WORD_READING_PREFIXES)
+
         surf = m.surface()
-        if extra_overrides and surf in extra_overrides:
-            kana_out.append(extra_overrides[surf])
-        elif surf in WORD_READING_OVERRIDES:
-            kana_out.append(WORD_READING_OVERRIDES[surf])
+        if ov_match:
+            next_idx, next_end, ov_kana = ov_match
+            kana_out.append(ov_kana)
+            cursor = next_end
+            m_idx = next_idx
+            continue
         elif (
             surf in RENDAKU_AFTER_NOUN
             and m_idx > 0
-            and morphemes[m_idx - 1].part_of_speech()[:2] == ("名詞", "普通名詞")
+            and morphemes[m_idx - 1].part_of_speech()[:2] in (("名詞", "普通名詞"), ("形状詞", "一般"))
         ):
             kana_out.append(RENDAKU_AFTER_NOUN[surf])
         elif (
@@ -608,19 +653,6 @@ def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
         ):
             #一|回生 and 一|回目 split before the counter but still geminate
             kana_out.append("いっ")
-        elif (
-            surf == "万"
-            and m_idx + 1 < len(morphemes)
-            and morphemes[m_idx + 1].surface() == "人受け"
-        ):
-            #sudachi splits 万人受け into 万(ヨロズ)|人受け(ヒトウケ)
-            kana_out.append("ばん")
-        elif (
-            surf == "人受け"
-            and m_idx > 0
-            and morphemes[m_idx - 1].surface() == "万"
-        ):
-            kana_out.append("にんうけ")
         elif (
             surf == "踵"
             and m_idx + 2 < len(morphemes)
@@ -663,18 +695,6 @@ def build_hybrid_kana(sent_tokens, tokenizer, extra_overrides=None):
         elif surf.startswith("言") and m.reading_form().startswith("ユ"):
             #言う as ゆう is how it sounds, but the standard kana (and what people type) is いう
             kana_out.append("い" + katakana_to_hiragana(m.reading_form()[1:]))
-        elif (
-            surf == "中"
-            and m.reading_form() == "チュウ"
-            and m_idx > 0
-            and morphemes[m_idx - 1].surface()
-            in (
-                "部屋", "国", "世界", "街", "町", "家", "学校", "村",
-                "山", "森", "島", "船", "車", "店", "館", "庭",
-                "一日", "一年", "一晩",
-            )
-        ):
-            kana_out.append("じゅう")
         elif surf == "訳" and m.reading_form() == "ワケ" and plain[m_end:].startswith("し"):
             kana_out.append("やく")
         elif (
@@ -1080,7 +1100,7 @@ def extract_book_sentences(epub_path: Path, group: str, root: Path, tokenizer, m
     passage_runs: list[list[tuple[str, str, int, list[str], list[str]]]] = []
     source_label = clean_book_source(epub_path, root)
     author_overrides = next(
-        (o for author, o in AUTHOR_READING_OVERRIDES.items() if source_label.startswith(author)),
+        (o for author, o in AUTHOR_READING_OVERRIDES.items() if author in source_label),
         {},
     )
     try:

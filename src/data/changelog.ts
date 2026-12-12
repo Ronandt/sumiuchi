@@ -12,9 +12,13 @@ export const CHANGELOG: ChangelogEntry[] = [
     items: {
       en: [
         'Audited the full corpus and fixed hundreds of kanji readings (including 熱力学, 分子間力, 重力場, rendaku, and proper names) and dropped 6 corrupted source lines.',
+        'EPUB import no longer freezes the page and shows progress; changing the length filters is now instant.',
+        'Faster first load and smoother end-of-run screen.',
       ],
       ja: [
         'コーパス全体の読みを総点検し、熱力学・分子間力・重力場や連濁・固有名詞など多数の誤読を修正。破損した元テキスト6件を除外。',
+        'EPUB読み込み中に画面が固まらなくなり、進捗を表示。文字数フィルターの変更も即時反映に。',
+        '初回読み込みとラン終了時の表示を軽量化。',
       ],
     },
   },

@@ -137,7 +137,16 @@ function isValidPersonalBest(raw: unknown): raw is PersonalBest {
   );
 }
 
+//newest history not yet written; saving a run defers the big stringify + setItem past the results screen
+let pendingHistory: RunResult[] | null = null;
+let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
 export function loadHistory(): RunResult[] {
+  if (pendingHistory) return pendingHistory;
+  return readStoredHistory();
+}
+
+function readStoredHistory(): RunResult[] {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
     if (!raw) return [];
@@ -238,15 +247,50 @@ function persistHistory(history: RunResult[]): RunResult[] {
   return history;
 }
 
-export function saveRunResult(result: RunResult): {
+function capHistory(runs: RunResult[]): RunResult[] {
+  return runs
+    .slice(0, MAX_HISTORY)
+    .map((run, i) => (i < KEEP_SENTENCES_RUNS || !run.sentences ? run : { ...run, sentences: undefined }));
+}
+
+//writes the pending history, keeping runs another tab saved since this one loaded
+export function flushHistory(): void {
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+  const list = pendingHistory;
+  if (!list) return;
+  pendingHistory = null;
+  const ids = new Set(list.map((run) => run.id));
+  const otherTabs = readStoredHistory().filter((run) => !ids.has(run.id));
+  persistHistory(
+    otherTabs.length > 0 ? capHistory([...list, ...otherTabs].sort((a, b) => b.timestamp - a.timestamp)) : list
+  );
+}
+
+function scheduleHistoryWrite(history: RunResult[]): void {
+  pendingHistory = history;
+  if (pendingTimer === null) pendingTimer = setTimeout(flushHistory, 400);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushHistory);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushHistory();
+  });
+}
+
+//current: the history the caller already holds, so finishing a run doesn't re-parse localStorage
+export function saveRunResult(
+  result: RunResult,
+  current: readonly RunResult[] = loadHistory()
+): {
   history: RunResult[];
   bests: PersonalBestsMap;
   isNewBest: boolean;
 } {
-  const existingHistory = loadHistory();
-  let history = [result, ...existingHistory]
-    .slice(0, MAX_HISTORY)
-    .map((run, i) => (i < KEEP_SENTENCES_RUNS || !run.sentences ? run : { ...run, sentences: undefined }));
+  const history = capHistory([result, ...current]);
 
   const bests = loadPersonalBests();
   const key = getBestKey(result.category, result.modeLabel);
@@ -280,12 +324,17 @@ export function saveRunResult(result: RunResult): {
     //ignore
   }
 
-  history = persistHistory(history);
+  scheduleHistoryWrite(history);
 
   return { history, bests, isNewBest };
 }
 
 export function clearHistory(): void {
+  pendingHistory = null;
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
   try {
     localStorage.removeItem(HISTORY_KEY);
     localStorage.removeItem(BESTS_KEY);

@@ -1,15 +1,19 @@
 //jmdict-derived fixes for ipadic readings, built by scripts/build-reading-overrides.ts
 let table = new Map<string, string>();
-let maxKeyLength = 0;
+//every prefix of every key, so lookups can stop as soon as nothing can match
+let prefixes = new Set<string>();
 let loading: Promise<void> | null = null;
 
 export function setReadingOverrides(entries: Record<string, string>): void {
   table = new Map(Object.entries(entries));
-  maxKeyLength = Math.max(0, ...[...table.keys()].map((k) => k.length));
+  prefixes = new Set();
+  for (const k of table.keys()) {
+    for (let i = 1; i <= k.length; i++) prefixes.add(k.slice(0, i));
+  }
 }
 
-export function getReadingOverrides(): { table: Map<string, string>; maxKeyLength: number } {
-  return { table, maxKeyLength };
+export function getReadingOverrides(): { table: Map<string, string>; prefixes: Set<string> } {
+  return { table, prefixes };
 }
 
 //lazy so the table only ships alongside the kuromoji dictionary

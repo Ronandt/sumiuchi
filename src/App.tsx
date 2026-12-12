@@ -111,7 +111,7 @@ export default function App() {
       onLineComplete: custom.recordProgress,
       onTyping: focus.enter,
       onFinish: (result) => {
-        const saved = saveRunResult(result);
+        const saved = saveRunResult(result, history);
         setHistory(saved.history);
         setBests(saved.bests);
         setIsNewBest(saved.isNewBest);

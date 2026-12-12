@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
+import { clearHistory, flushHistory } from './utils/storage';
 
 //jsdom gaps the app touches
 beforeAll(() => {
@@ -80,6 +81,7 @@ async function clearIdb() {
 }
 
 beforeEach(async () => {
+  clearHistory();
   localStorage.clear();
   await clearIdb();
 });
@@ -96,6 +98,7 @@ describe('App flows', () => {
     await typeLine('ねこがすき');
 
     await screen.findByRole('button', { name: /Retry/ });
+    flushHistory();
     const history = JSON.parse(localStorage.getItem('sumiuchi_history_v1') ?? '[]');
     expect(history).toHaveLength(1);
     expect(history[0].category).toBe('custom');
@@ -123,6 +126,7 @@ describe('App flows', () => {
     });
 
     await screen.findByRole('button', { name: /Retry/ });
+    flushHistory();
     const [run] = JSON.parse(localStorage.getItem('sumiuchi_history_v1') ?? '[]');
     expect(run.modeLabel).toBe('1文');
     expect(run.sentencesCompleted).toBe(1);

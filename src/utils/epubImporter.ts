@@ -1,15 +1,7 @@
 import { unzipSync, strFromU8 } from 'fflate';
-import type { SentenceItem } from '../types';
-import { normalizeKana } from '../engine/typingEngine';
-import { classifySentence } from '../engine/difficulty';
-import { getTokenizer, katakanaToHiragana, type KuromojiTokenizer } from './kuromoji';
-import {
-  ALLOWED_TEXT_RE,
-  KANJI_GLOBAL_RE,
-  KANJI_RE,
-  VALID_KANA_RE,
-  readTokens,
-} from './japaneseReading';
+import { isCandidateText, spansText, type EpubCandidate, type RawSpan } from './epubSentences';
+import type { EpubWorkerMessage, EpubWorkerRequest } from './epub.worker';
+import type { EpubExtraction } from './epubFilter';
 
 export interface EpubImportOptions {
   //how sessions draw from the book (applied by bookLibrary, not during extraction)
@@ -24,17 +16,9 @@ export interface EpubImportOptions {
 
 export type EpubExtractOptions = Pick<EpubImportOptions, 'minLength' | 'maxLength' | 'skipAteji'>;
 
-export interface EpubImportResult {
-  title: string;
-  sentences: SentenceItem[];
-  totalExtracted: number;
-  chaptersScanned: number;
-}
+export type { EpubExtraction, EpubImportResult } from './epubFilter';
 
-export type EpubImportStage = 'dict' | 'unzip' | 'extract';
-
-const KATA_IN_RUBY_RE = /[\u30A1-\u30F6\u30FC]/;
-const PUNCT_STRIP_RE = /[^、。！？「」・]/g;
+export type EpubImportStage = 'unzip' | 'dict' | 'extract';
 
 function resolveZipPath(baseDir: string, href: string): string {
   const cleanHref = href.split('#')[0].split('?')[0];
@@ -63,8 +47,6 @@ function parseXmlDoc(xml: string, fallbackHtml = false): Document {
   }
   return doc;
 }
-
-type RawSpan = { base: string; rt: string | null };
 
 function collectNodeSpans(node: Node, out: RawSpan[]): void {
   if (node.nodeType === Node.TEXT_NODE) {
@@ -164,136 +146,6 @@ function splitParagraphIntoSentences(spans: RawSpan[]): RawSpan[][] {
   return sentences;
 }
 
-const SMALL_TO_LARGE_KANA: Record<string, string> = {
-  ゃ: 'や',
-  ゅ: 'ゆ',
-  ょ: 'よ',
-  っ: 'つ',
-  ぁ: 'あ',
-  ぃ: 'い',
-  ぅ: 'う',
-  ぇ: 'え',
-  ぉ: 'お',
-};
-
-function widenSmallKana(kana: string): string {
-  let out = '';
-  for (const ch of kana) {
-    out += SMALL_TO_LARGE_KANA[ch] ?? ch;
-  }
-  return out;
-}
-
-// ANOTHER EXCEPTION: fixes 並字ルビ はんじよう to はんじょう) when kuromoji's reading only differs by small-kana size
-function normalizeLargeKanaRuby(
-  base: string,
-  rtHira: string,
-  tokenizer: KuromojiTokenizer
-): string {
-  if (!/[やゆよつあいうえお]/.test(rtHira)) return rtHira;
-  const kuromojiHira = readTokens(base, tokenizer)?.kana;
-  if (
-    kuromojiHira &&
-    kuromojiHira !== rtHira &&
-    widenSmallKana(kuromojiHira) === rtHira
-  ) {
-    return kuromojiHira;
-  }
-  return rtHira;
-}
-
-// true when a 2+ kanji word has a non dictionary reading (invented names or whatever rubbish) (skips single kanji)
-function hasUnusualReading(base: string, rubyReading: string, tokenizer: KuromojiTokenizer): boolean {
-  if ((base.match(/[\u4E00-\u9FFF々]/g) ?? []).length < 2) return false;
-  const dictReading = readTokens(base, tokenizer)?.kana;
-  return dictReading !== undefined && dictReading !== rubyReading;
-}
-
-function buildSentenceItem(
-  sentSpans: RawSpan[],
-  tokenizer: KuromojiTokenizer,
-  options: EpubExtractOptions,
-  title: string,
-  index: number
-): SentenceItem | null {
-  let plain = '';
-  const rubyWordsSet = new Set<string>(); // words the book printed furigana for
-  const nameWordsSet = new Set<string>(); // proper nouns
-  let rubyCount = 0;
-  const kanaParts: string[] = [];
-
-  for (const sp of sentSpans) {
-    plain += sp.base;
-  }
-
-  if (plain.length < options.minLength || plain.length > options.maxLength) {
-    return null;
-  }
-  const lastChar = plain[plain.length - 1];
-  if (lastChar !== '。' && lastChar !== '！' && lastChar !== '？') {
-    return null;
-  }
-  if (!ALLOWED_TEXT_RE.test(plain)) {
-    return null;
-  }
-  const openQ = (plain.match(/「/g) ?? []).length;
-  const closeQ = (plain.match(/」/g) ?? []).length;
-  if (openQ !== closeQ) {
-    return null;
-  }
-
-  for (const sp of sentSpans) {
-    if (sp.rt !== null) {
-      if (options.skipAteji && KATA_IN_RUBY_RE.test(sp.rt) && KANJI_RE.test(sp.base)) {
-        return null;
-      }
-      const rawRtHira = katakanaToHiragana(sp.rt);
-      if (!VALID_KANA_RE.test(rawRtHira)) {
-        return null;
-      }
-      const rtHira = normalizeLargeKanaRuby(sp.base, rawRtHira, tokenizer);
-      kanaParts.push(rtHira);
-      rubyCount += 1;
-      const kanjiRuns = sp.base.match(KANJI_GLOBAL_RE);
-      if (kanjiRuns) {
-        for (const run of kanjiRuns) rubyWordsSet.add(run);
-      }
-      // non-dictionary nonsensical readings 鈴夏 = すずか can't be guessed so show them under names furigana
-      if (hasUnusualReading(sp.base, rtHira, tokenizer)) {
-        nameWordsSet.add(sp.base);
-      }
-    } else {
-      const read = readTokens(sp.base, tokenizer);
-      if (!read) return null;
-      kanaParts.push(read.kana);
-      for (const name of read.nameWords) nameWordsSet.add(name);
-    }
-  }
-
-  const kana = kanaParts.join('');
-  if (!VALID_KANA_RE.test(kana)) return null;
-  if (plain.replace(PUNCT_STRIP_RE, '') !== kana.replace(PUNCT_STRIP_RE, '')) return null;
-  if (normalizeKana(kana, true).length === 0) return null;
-
-  const item: SentenceItem = {
-    id: `epub-${index}`,
-    category: 'custom',
-    text: plain,
-    kana,
-    difficulty: classifySentence(plain, rubyCount).difficulty,
-    source: title,
-  };
-
-  if (rubyWordsSet.size > 0) {
-    item.rubyWords = Array.from(rubyWordsSet);
-  }
-  if (nameWordsSet.size > 0) {
-    item.nameWords = Array.from(nameWordsSet);
-  }
-
-  return item;
-}
-
 const MAX_EPUB_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_EPUB_TEXT_BYTES = 40 * 1024 * 1024;
 
@@ -308,19 +160,13 @@ function isRelevantEpubEntry(name: string): boolean {
   );
 }
 
-export async function importEpubFile(
+const yieldToPage = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+//unzip + dom parse on the page (DOMParser doesn't exist in workers), yielding per chapter
+async function readRawSentences(
   file: File,
-  options: EpubExtractOptions,
-  onProgress?: (stage: EpubImportStage) => void
-): Promise<EpubImportResult> {
-  if (file.size > MAX_EPUB_FILE_BYTES) {
-    throw new Error('EPUB file is too large (max 50 MB).');
-  }
-
-  onProgress?.('dict');
-  const tokenizer = await getTokenizer();
-
-  onProgress?.('unzip');
+  signal?: AbortSignal
+): Promise<{ title: string; sentences: RawSpan[][]; chaptersScanned: number }> {
   const buf = new Uint8Array(await file.arrayBuffer());
   let totalTextBytes = 0;
   const files = unzipSync(buf, {
@@ -390,9 +236,7 @@ export async function importEpubFile(
     }
   }
 
-  onProgress?.('extract');
-  const seen = new Set<string>();
-  const extracted: SentenceItem[] = [];
+  const sentences: RawSpan[][] = [];
   let chaptersScanned = 0;
   for (const chPath of chapterPaths) {
     const entry = hasEntry(chPath) ? files[chPath] : undefined;
@@ -400,19 +244,58 @@ export async function importEpubFile(
     chaptersScanned += 1;
     for (const para of extractParagraphsFromXhtml(strFromU8(entry))) {
       for (const rawSent of splitParagraphIntoSentences(para)) {
-        const item = buildSentenceItem(rawSent, tokenizer, options, title, extracted.length);
-        if (item && !seen.has(item.text)) {
-          seen.add(item.text);
-          extracted.push(item);
-        }
+        if (isCandidateText(spansText(rawSent))) sentences.push(rawSent);
       }
     }
+    await yieldToPage();
+    signal?.throwIfAborted();
   }
 
-  return {
-    title,
-    sentences: extracted,
-    totalExtracted: extracted.length,
-    chaptersScanned,
-  };
+  return { title, sentences, chaptersScanned };
+}
+
+function abortError(): DOMException {
+  return new DOMException('EPUB import cancelled', 'AbortError');
+}
+
+//reads every typeable sentence once; tokenizing runs in a worker that's thrown away afterwards
+export async function extractEpub(
+  file: File,
+  onProgress?: (stage: EpubImportStage, fraction?: number) => void,
+  signal?: AbortSignal
+): Promise<EpubExtraction> {
+  if (file.size > MAX_EPUB_FILE_BYTES) {
+    throw new Error('EPUB file is too large (max 50 MB).');
+  }
+  signal?.throwIfAborted();
+
+  //spawned first so the dictionary loads while the page unzips
+  const worker = new Worker(new URL('./epub.worker.ts', import.meta.url), { type: 'module' });
+  let rejectAbort: (err: unknown) => void = () => {};
+  const aborted = new Promise<never>((_, reject) => (rejectAbort = reject));
+  aborted.catch(() => {});
+  const onAbort = () => rejectAbort(abortError());
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    onProgress?.('unzip');
+    const { title, sentences, chaptersScanned } = await Promise.race([readRawSentences(file, signal), aborted]);
+
+    onProgress?.('dict');
+    const done = new Promise<EpubCandidate[]>((resolve, reject) => {
+      worker.onmessage = (e: MessageEvent<EpubWorkerMessage>) => {
+        const msg = e.data;
+        if (msg.type === 'progress') onProgress?.('extract', msg.total ? msg.done / msg.total : 1);
+        else if (msg.type === 'done') resolve(msg.candidates);
+        else reject(new Error(msg.message));
+      };
+      worker.onerror = (e) => reject(new Error(e.message || 'EPUB worker failed'));
+    });
+    worker.postMessage({ sentences, title } satisfies EpubWorkerRequest);
+    const candidates = await Promise.race([done, aborted]);
+    return { title, candidates, chaptersScanned };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    worker.terminate();
+  }
 }

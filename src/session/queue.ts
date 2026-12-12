@@ -39,13 +39,23 @@ export function isLastLine(mode: SessionMode, queueIndex: number, customLineCoun
   return mode.type === 'all' && queueIndex >= customLineCount - 1;
 }
 
+//a whole book can be the custom pool, and every queue build used to reclassify each line
+const customCategoryCache = new WeakMap<SentenceItem, CategoryId>();
+
+function customCategoryOf(s: SentenceItem): CategoryId {
+  let cat = customCategoryCache.get(s);
+  if (cat === undefined) {
+    cat = classifySentence(s.text, s.rubyWords?.length ?? 0, false, s.nameWords).category;
+    customCategoryCache.set(s, cat);
+  }
+  return cat;
+}
+
 export function filterCustomForCategory(category: CategoryId, customPool: SentenceItem[]): SentenceItem[] {
   if (customPool.length === 0 || category === 'words' || category === 'custom') return [];
   if (category === 'all') return customPool;
   if (category === 'beginner') return customPool.filter((s) => s.difficulty === 0);
-  return customPool.filter(
-    (s) => classifySentence(s.text, s.rubyWords?.length ?? 0, false, s.nameWords).category === category
-  );
+  return customPool.filter((s) => customCategoryOf(s) === category);
 }
 
 export function blendCustomIntoPool(basePool: SentenceItem[], customPool: SentenceItem[]): SentenceItem[] {

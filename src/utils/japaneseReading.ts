@@ -82,7 +82,7 @@ function addNameWords(tok: KuromojiToken, nameWords: Set<string>): void {
 
 //longest run of whole tokens matching an override; never fires on part of a token (出来 inside 出来る)
 function overrideAt(tokens: KuromojiToken[], start: number): { end: number; kana: string } | null {
-  const { table, maxKeyLength } = getReadingOverrides();
+  const { table, prefixes } = getReadingOverrides();
   if (table.size === 0) return null;
   //kuromoji splits numbers per digit, so 二日 must not fire inside 十二日
   const isNum = (i: number) => tokens[i]?.pos_detail_1 === '数';
@@ -91,7 +91,7 @@ function overrideAt(tokens: KuromojiToken[], start: number): { end: number; kana
   let best: { end: number; kana: string } | null = null;
   for (let j = start; j < tokens.length; j++) {
     surface += tokens[j].surface_form;
-    if (surface.length > maxKeyLength) break;
+    if (!prefixes.has(surface)) break;
     const kana = table.get(surface);
     if (kana && !(isNum(j) && isNum(j + 1))) best = { end: j, kana };
   }

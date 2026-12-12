@@ -31,7 +31,19 @@ function getBaseUrl(): string {
   return base.endsWith('/') ? base : `${base}/`;
 }
 
-function loadKuromojiScript(): Promise<KuromojiGlobal> {
+async function loadKuromojiScript(): Promise<KuromojiGlobal> {
+  const g = globalThis as { kuromoji?: KuromojiGlobal };
+  if (g.kuromoji) return g.kuromoji;
+  if (typeof document === 'undefined') {
+    //module worker: no <script> or importScripts, but the umd build still sets self.kuromoji
+    await import(/* @vite-ignore */ `${getBaseUrl()}kuromoji.js`);
+    if (!g.kuromoji) throw new Error('kuromoji global missing after script load');
+    return g.kuromoji;
+  }
+  return loadKuromojiTag();
+}
+
+function loadKuromojiTag(): Promise<KuromojiGlobal> {
   if (window.kuromoji) return Promise.resolve(window.kuromoji);
 
   return new Promise((resolve, reject) => {

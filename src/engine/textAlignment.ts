@@ -367,6 +367,30 @@ function alignProportionally(
 //normalizedKana has the word-gap spaces stripped, and without them adjacent kanji words (咄嗟　縹渺) split anywhere.
 //put the gaps back from the raw kana, shifting every gap across one or more alternate-reading swaps
 export function wordGapPositions(rawKana: string, activeKana: string, includePunctuation: boolean): number[] {
+  return memo(gapCache, `${rawKana}\0${activeKana}\0${+includePunctuation}`, () =>
+    computeWordGapPositions(rawKana, activeKana, includePunctuation),
+  );
+}
+
+//the engine re-asks for the same line's alignment on every mistype, peek and ime commit; results are never mutated
+const MEMO_SIZE = 8;
+const gapCache = new Map<string, number[]>();
+const alignCache = new Map<string, TextSegment[]>();
+
+function memo<T>(cache: Map<string, T>, key: string, compute: () => T): T {
+  const hit = cache.get(key);
+  if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const value = compute();
+  cache.set(key, value);
+  if (cache.size > MEMO_SIZE) cache.delete(cache.keys().next().value!);
+  return value;
+}
+
+function computeWordGapPositions(rawKana: string, activeKana: string, includePunctuation: boolean): number[] {
   const parts = rawKana.split(/[ 　・]/);
   if (parts.length === 1) return [];
   const orig = normalizeKana(rawKana, includePunctuation);
@@ -444,7 +468,9 @@ export function alignToActiveKana(
   activeKana: string,
   includePunctuation: boolean,
 ): TextSegment[] {
-  return alignTextToKana(text, restoreWordGaps(rawKana, activeKana, includePunctuation), includePunctuation);
+  return memo(alignCache, `${text}\0${rawKana}\0${activeKana}\0${+includePunctuation}`, () =>
+    alignTextToKana(text, restoreWordGaps(rawKana, activeKana, includePunctuation), includePunctuation),
+  );
 }
 
 export function alignTextToKana(

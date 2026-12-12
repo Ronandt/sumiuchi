@@ -73,6 +73,8 @@ function sumiuchiPwa(): Plugin {
 }
 
 export default defineConfig({
+  //epub worker is a module worker (lazy-imports kuromoji.js + the overrides chunk)
+  worker: { format: 'es' },
   build: {
     rollupOptions: {
       output: {

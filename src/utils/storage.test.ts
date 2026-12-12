@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, loadHistory, loadPersonalBests, loadSettings, migrateCategoryId, saveRunResult } from './storage';
+import {
+  DEFAULT_SETTINGS,
+  clearHistory,
+  flushHistory,
+  loadHistory,
+  loadPersonalBests,
+  loadSettings,
+  migrateCategoryId,
+  saveRunResult,
+} from './storage';
 import type { RunResult } from '../types';
 
 //local storage for test env
@@ -94,7 +103,10 @@ describe('default settings', () => {
 });
 
 describe('new best', () => {
-  beforeEach(() => store.clear());
+  beforeEach(() => {
+    clearHistory();
+    store.clear();
+  });
   const run = (kpm: number): RunResult => ({
     id: String(kpm), timestamp: kpm, category: 'everyday', modeLabel: '30s', kpm, wpm: kpm / 5, accuracy: 100,
     correctKeystrokes: 0, mistypes: 0, sentencesCompleted: 0, maxStreak: 0, durationSeconds: 30, kpmHistory: [], mistypedKana: {},
@@ -124,6 +136,7 @@ describe('new best', () => {
       const saved = saveRunResult({ ...run(350), id: 'new-best', sentences: [bigSentence] });
       expect(loadPersonalBests()['everyday:30s'].kpm).toBe(350);
       expect(saved.history[0].id).toBe('new-best');
+      flushHistory();
       expect(loadHistory()[0].id).toBe('new-best');
     } finally {
       localStorage.setItem = origSetItem;
@@ -140,6 +153,18 @@ describe('new best', () => {
     expect(history[0].id).toBe('new');
     expect(history[249].sentences).toHaveLength(1);
     expect(history[250].sentences).toBeUndefined();
+    flushHistory();
     expect(loadHistory()).toHaveLength(500);
+  });
+
+  it('defers the history write and keeps runs another tab saved meanwhile', () => {
+    const mine = saveRunResult({ ...run(100), id: 'mine', timestamp: 300 }, []);
+    expect(mine.history.map((r) => r.id)).toEqual(['mine']);
+    expect(store.get('sumiuchi_history_v1')).toBeUndefined();
+    expect(loadHistory()[0].id).toBe('mine');
+
+    store.set('sumiuchi_history_v1', JSON.stringify([{ ...run(90), id: 'other-tab', timestamp: 200 }]));
+    flushHistory();
+    expect(loadHistory().map((r) => r.id)).toEqual(['mine', 'other-tab']);
   });
 });
