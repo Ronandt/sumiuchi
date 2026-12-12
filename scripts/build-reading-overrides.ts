@@ -160,7 +160,8 @@ async function main() {
     if (!isTypeableReading(kana)) {
       throw new Error(`untypeable reading in word-readings.json: ${word} -> ${kana}`);
     }
-    if (framedReading(word, tokenizer) !== kana) {
+    const clobbered = Object.keys(out).some((k) => k !== word && word.includes(k));
+    if (framedReading(word, tokenizer) !== kana || readTokens(word, tokenizer, { overrides: false })?.kana !== kana || clobbered) {
       out[word] = kana;
       counts.manual++;
     } else {

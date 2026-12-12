@@ -8,6 +8,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-12',
+    items: {
+      en: [
+        'Audited the full corpus and fixed hundreds of kanji readings (including 熱力学, 分子間力, 重力場, rendaku, and proper names) and dropped 6 corrupted source lines.',
+      ],
+      ja: [
+        'コーパス全体の読みを総点検し、熱力学・分子間力・重力場や連濁・固有名詞など多数の誤読を修正。破損した元テキスト6件を除外。',
+      ],
+    },
+  },
+  {
     date: '2026-12-09',
     items: {
       en: [
