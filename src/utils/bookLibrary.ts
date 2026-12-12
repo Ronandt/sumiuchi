@@ -1,13 +1,16 @@
 import type { SentenceItem } from '../types';
 import {
   CURRENT_BOOK_KEY,
+  bookMetaOf,
   createIdbBookStore,
   createLocalStorageBookStore,
   createMigratingBookStore,
+  type BookMeta,
   type BookStore,
 } from './bookStore';
 
-export type { BookStore } from './bookStore';
+export type { BookMeta, BookStore } from './bookStore';
+export { bookMetaOf } from './bookStore';
 
 export const MAX_SAVED_BOOKS = 5;
 
@@ -50,7 +53,7 @@ export type LoadBookResult =
   | { ok: false; error: unknown };
 
 export type LoadBooksResult =
-  | { ok: true; books: SavedBook[]; activeBook: SavedBook | null }
+  | { ok: true; books: BookMeta[]; activeMeta: BookMeta | null; activeBook: SavedBook | null }
   | { ok: false; error: unknown };
 
 export function bookIdOf(book: Pick<SavedBook, 'id'>): string {
@@ -96,6 +99,24 @@ export function saveActiveBookId(id: string | null): void {
   } catch {
     //ignore storage errors
   }
+}
+
+async function readMetas(): Promise<BookMeta[]> {
+  if (activeStore.getAllMeta) return activeStore.getAllMeta();
+  if (activeStore.getAll) return (await activeStore.getAll()).map((b) => bookMetaOf(b));
+  const single = await activeStore.get();
+  return single ? [bookMetaOf(single)] : [];
+}
+
+async function readBody(id: string): Promise<SavedBook | null> {
+  if (activeStore.getById) return activeStore.getById(id);
+  if (activeStore.getAll) return (await activeStore.getAll()).find((b) => bookIdOf(b) === id) ?? null;
+  const single = await activeStore.get();
+  return single && bookIdOf(single) === id ? single : null;
+}
+
+function isUsableBody(b: SavedBook | null): b is SavedBook {
+  return !!b && b.version === 1 && Array.isArray(b.sentences) && b.sentences.length > 0;
 }
 
 function createDefaultBookStore(): BookStore {
@@ -213,14 +234,14 @@ export function saveBook(
     } catch {
       ok = false;
     }
-    if (ok && prune && activeStore.getAll && activeStore.remove) {
+    if (ok && prune && (activeStore.getAllMeta || activeStore.getAll) && activeStore.remove) {
       //evict older duplicate-title copies and cap the shelf at MAX_SAVED_BOOKS
       try {
-        const all = await activeStore.getAll();
+        const all = await readMetas();
         const toRemove = new Set<string>();
-        const kept: SavedBook[] = [];
+        const kept: BookMeta[] = [];
         for (const existing of all) {
-          const eid = bookIdOf(existing);
+          const eid = existing.id;
           if (eid === id) {
             kept.push(existing);
             continue;
@@ -232,7 +253,7 @@ export function saveBook(
           kept.push(existing);
         }
         for (const extra of kept.slice(MAX_SAVED_BOOKS)) {
-          toRemove.add(bookIdOf(extra));
+          toRemove.add(extra.id);
         }
         if (toRemove.size > 0) {
           const map = loadPositionsMap();
@@ -262,46 +283,70 @@ export function saveBook(
   });
 }
 
-function hydrateBookPosition(
-  book: SavedBook,
-  activeId: string | null,
-  positionsMap: Record<string, number>,
-  legacyPos: number | null
-): SavedBook {
-  const id = bookIdOf(book);
-  const total = book.sentences.length;
-  let pos: number | undefined = positionsMap[id];
-  if (pos === undefined && (id === activeId || activeId === null) && legacyPos !== null) {
-    pos = legacyPos;
-  }
-  const resolved = pos !== undefined && Number.isInteger(pos) && pos >= 0 ? pos % total : book.position % total;
-  return { ...book, id, position: resolved };
+interface PositionContext {
+  activeId: string | null;
+  positionsMap: Record<string, number>;
+  legacyPos: number | null;
 }
 
-export function loadBooksWithStatus(): Promise<LoadBooksResult> {
+function readPositionContext(): PositionContext {
+  const rawPos = localStorage.getItem(POSITION_KEY);
+  const parsedPos = rawPos !== null && rawPos !== '' ? Number(rawPos) : NaN;
+  return {
+    activeId: getSavedActiveBookId(),
+    positionsMap: loadPositionsMap(),
+    legacyPos: Number.isInteger(parsedPos) && parsedPos >= 0 ? parsedPos : null,
+  };
+}
+
+function resolvePosition(id: string, total: number, stored: number, ctx: PositionContext): number {
+  let pos: number | undefined = ctx.positionsMap[id];
+  if (pos === undefined && (id === ctx.activeId || ctx.activeId === null) && ctx.legacyPos !== null) {
+    pos = ctx.legacyPos;
+  }
+  return pos !== undefined && Number.isInteger(pos) && pos >= 0 ? pos % total : stored % total;
+}
+
+function hydrateBody(body: SavedBook, id: string, ctx: PositionContext): SavedBook {
+  return { ...body, id, position: resolvePosition(id, body.sentences.length, body.position, ctx) };
+}
+
+export function loadBooksWithStatus(options: { loadActive?: boolean } = {}): Promise<LoadBooksResult> {
+  const { loadActive = true } = options;
   return enqueueBookOp(async (): Promise<LoadBooksResult> => {
     try {
-      const rawBooks = activeStore.getAll
-        ? await activeStore.getAll()
-        : await activeStore.get().then((b) => (b ? [b] : []));
-      const valid = rawBooks.filter(
-        (b) => b && b.version === 1 && Array.isArray(b.sentences) && b.sentences.length > 0
-      );
-      if (valid.length === 0) {
-        return { ok: true, books: [], activeBook: null };
+      const metas = (await readMetas()).filter((m) => m.total > 0);
+      const ctx = readPositionContext();
+      let books = metas.map((m) => ({ ...m, position: resolvePosition(m.id, m.total, m.position, ctx) }));
+      const pickActive = () =>
+        (ctx.activeId ? books.find((b) => b.id === ctx.activeId) : null) ?? books[0] ?? null;
+      let activeMeta = pickActive();
+      let activeBook: SavedBook | null = null;
+      while (loadActive && activeMeta) {
+        const body = await readBody(activeMeta.id);
+        if (isUsableBody(body)) {
+          activeBook = hydrateBody(body, activeMeta.id, ctx);
+          break;
+        }
+        //meta without a body: skip it
+        const missing = activeMeta.id;
+        books = books.filter((b) => b.id !== missing);
+        activeMeta = pickActive();
       }
-      const activeId = getSavedActiveBookId();
-      const positionsMap = loadPositionsMap();
-      const rawPos = localStorage.getItem(POSITION_KEY);
-      const parsedPos = rawPos !== null && rawPos !== '' ? Number(rawPos) : NaN;
-      const legacyPos = Number.isInteger(parsedPos) && parsedPos >= 0 ? parsedPos : null;
-
-      const books = valid.map((b) => hydrateBookPosition(b, activeId, positionsMap, legacyPos));
-      const activeBook =
-        (activeId ? books.find((b) => bookIdOf(b) === activeId) : null) ?? books[0] ?? null;
-      return { ok: true, books, activeBook };
+      return { ok: true, books, activeMeta, activeBook };
     } catch (error) {
       return { ok: false, error };
+    }
+  });
+}
+
+export function loadBookById(id: string): Promise<SavedBook | null> {
+  return enqueueBookOp(async () => {
+    try {
+      const body = await readBody(id);
+      return isUsableBody(body) ? hydrateBody(body, id, readPositionContext()) : null;
+    } catch {
+      return null;
     }
   });
 }
@@ -397,7 +442,10 @@ export async function updateBookSettings(
   return updated;
 }
 
-export function deleteBookById(id: string, nextActive?: SavedBook | null): Promise<void> {
+export function deleteBookById(
+  id: string,
+  nextActive?: Pick<SavedBook, 'id' | 'position'> | null
+): Promise<void> {
   try {
     const map = loadPositionsMap();
     delete map[id];

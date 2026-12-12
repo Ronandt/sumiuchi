@@ -1,5 +1,15 @@
 import type { SavedBook } from './bookLibrary';
 
+export interface BookMeta {
+  id: string;
+  title: string;
+  order: SavedBook['order'];
+  perSession: number;
+  position: number;
+  savedAt?: number;
+  total: number;
+}
+
 //storage-agnostic persistence contract for EPUB books (IndexedDB, localStorage fallback, or in-memory for tests)
 export interface BookStore {
   get(): Promise<SavedBook | null>;
@@ -7,12 +17,16 @@ export interface BookStore {
   delete(): Promise<void>;
   //optional multi-book shelf operations (implemented by IndexedDB & memory stores)
   getAll?(): Promise<SavedBook[]>;
+  getAllMeta?(): Promise<BookMeta[]>;
+  getById?(key: string): Promise<SavedBook | null>;
   put?(key: string, book: SavedBook): Promise<boolean>;
   remove?(key: string): Promise<void>;
 }
 
 const DEFAULT_DB_NAME = 'sumiuchi_books_v1';
 const DEFAULT_STORE_NAME = 'books';
+const DEFAULT_META_STORE_NAME = 'book_meta';
+const DB_VERSION = 2;
 export const CURRENT_BOOK_KEY = 'current';
 export const LEGACY_BOOK_KEY = 'sumiuchi_book_v1';
 
@@ -22,9 +36,31 @@ export function isValidSavedBook(raw: unknown): raw is SavedBook {
   return book.version === 1 && Array.isArray(book.sentences) && book.sentences.length > 0;
 }
 
+export function bookMetaOf(book: SavedBook, key?: string): BookMeta {
+  return {
+    id: book.id ?? key ?? CURRENT_BOOK_KEY,
+    title: book.title,
+    order: book.order,
+    perSession: book.perSession,
+    position: book.position,
+    ...(book.savedAt !== undefined ? { savedAt: book.savedAt } : {}),
+    total: book.sentences.length,
+  };
+}
+
+function isValidBookMeta(raw: unknown): raw is BookMeta {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const m = raw as Partial<BookMeta>;
+  return typeof m.id === 'string' && typeof m.title === 'string' && typeof m.total === 'number' && m.total > 0;
+}
+
+const bySavedAtDesc = (a: { savedAt?: number }, b: { savedAt?: number }) => (b.savedAt ?? 0) - (a.savedAt ?? 0);
+const withId = (book: SavedBook, key = CURRENT_BOOK_KEY): SavedBook => (book.id ? book : { ...book, id: key });
+
 export function createIdbBookStore(
   dbName = DEFAULT_DB_NAME,
-  storeName = DEFAULT_STORE_NAME
+  storeName = DEFAULT_STORE_NAME,
+  metaStoreName = DEFAULT_META_STORE_NAME
 ): BookStore {
   let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -37,7 +73,7 @@ export function createIdbBookStore(
     dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
       let req: IDBOpenDBRequest;
       try {
-        req = indexedDB.open(dbName, 1);
+        req = indexedDB.open(dbName, DB_VERSION);
       } catch (err) {
         dbPromise = null;
         reject(err);
@@ -54,8 +90,24 @@ export function createIdbBookStore(
 
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(storeName)) {
-          db.createObjectStore(storeName);
+        const tx = req.transaction;
+        const books = db.objectStoreNames.contains(storeName)
+          ? tx?.objectStore(storeName)
+          : db.createObjectStore(storeName);
+        if (!db.objectStoreNames.contains(metaStoreName)) {
+          const meta = db.createObjectStore(metaStoreName);
+          //v1 -> v2: backfill meta for books already saved
+          const cursorReq = books?.openCursor();
+          if (cursorReq) {
+            cursorReq.onsuccess = () => {
+              const cursor = cursorReq.result;
+              if (!cursor) return;
+              if (isValidSavedBook(cursor.value)) {
+                meta.put(bookMetaOf(cursor.value, String(cursor.key)), cursor.key);
+              }
+              cursor.continue();
+            };
+          }
         }
       };
 
@@ -103,8 +155,9 @@ export function createIdbBookStore(
     async set(book: SavedBook): Promise<boolean> {
       const db = await openDb();
       return new Promise<boolean>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
+        const tx = db.transaction([storeName, metaStoreName], 'readwrite');
         tx.objectStore(storeName).put(book, CURRENT_BOOK_KEY);
+        tx.objectStore(metaStoreName).put(bookMetaOf(book, CURRENT_BOOK_KEY), CURRENT_BOOK_KEY);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
         tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
@@ -114,8 +167,9 @@ export function createIdbBookStore(
     async delete(): Promise<void> {
       const db = await openDb();
       return new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
+        const tx = db.transaction([storeName, metaStoreName], 'readwrite');
         tx.objectStore(storeName).delete(CURRENT_BOOK_KEY);
+        tx.objectStore(metaStoreName).delete(CURRENT_BOOK_KEY);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'));
         tx.onabort = () => reject(tx.error ?? new Error('IndexedDB delete aborted'));
@@ -147,11 +201,45 @@ export function createIdbBookStore(
       });
     },
 
+    async getAllMeta(): Promise<BookMeta[]> {
+      const db = await openDb();
+      return new Promise<BookMeta[]>((resolve, reject) => {
+        const tx = db.transaction(metaStoreName, 'readonly');
+        const req = tx.objectStore(metaStoreName).getAll();
+        tx.oncomplete = () => {
+          const metas = (req.result ?? []).filter(isValidBookMeta);
+          resolve(metas.sort(bySavedAtDesc));
+        };
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB meta read failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB meta read aborted'));
+      });
+    },
+
+    async getById(key: string): Promise<SavedBook | null> {
+      const db = await openDb();
+      return new Promise<SavedBook | null>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const req = store.get(key);
+        req.onsuccess = () => {
+          if (isValidSavedBook(req.result)) return resolve(withId(req.result, key));
+          if (key === CURRENT_BOOK_KEY) return resolve(null);
+          //set() keeps a book under 'current' even when it carries its own id
+          const cur = store.get(CURRENT_BOOK_KEY);
+          cur.onsuccess = () => resolve(isValidSavedBook(cur.result) && cur.result.id === key ? cur.result : null);
+          cur.onerror = () => reject(cur.error ?? new Error('IndexedDB read failed'));
+        };
+        req.onerror = () => reject(req.error ?? new Error('IndexedDB read failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB read aborted'));
+      });
+    },
+
     async put(key: string, book: SavedBook): Promise<boolean> {
       const db = await openDb();
       return new Promise<boolean>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
+        const tx = db.transaction([storeName, metaStoreName], 'readwrite');
         tx.objectStore(storeName).put(book, key);
+        tx.objectStore(metaStoreName).put(bookMetaOf(book, key), key);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
         tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
@@ -161,8 +249,9 @@ export function createIdbBookStore(
     async remove(key: string): Promise<void> {
       const db = await openDb();
       return new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
+        const tx = db.transaction([storeName, metaStoreName], 'readwrite');
         tx.objectStore(storeName).delete(key);
+        tx.objectStore(metaStoreName).delete(key);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'));
         tx.onabort = () => reject(tx.error ?? new Error('IndexedDB delete aborted'));
@@ -227,6 +316,15 @@ export function createMemoryBookStore(initial: SavedBook | null = null): BookSto
       return [...map.entries()]
         .map(([k, v]) => structuredClone(v.id ? v : { ...v, id: k }))
         .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+    },
+    async getAllMeta(): Promise<BookMeta[]> {
+      return [...map.entries()].map(([k, v]) => bookMetaOf(v, k)).sort(bySavedAtDesc);
+    },
+    async getById(key: string): Promise<SavedBook | null> {
+      const direct = map.get(key);
+      if (direct) return structuredClone(withId(direct, key));
+      const current = map.get(CURRENT_BOOK_KEY);
+      return current?.id === key ? structuredClone(current) : null;
     },
     async put(key: string, book: SavedBook): Promise<boolean> {
       map.set(key, structuredClone(book));
@@ -350,6 +448,76 @@ export function createMigratingBookStore(primary: BookStore, fallback: BookStore
       }
 
       return fromPrimary.sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+    },
+
+    async getAllMeta(): Promise<BookMeta[]> {
+      let fromPrimary: BookMeta[] = [];
+      let primaryError: unknown = null;
+      try {
+        if (primary.getAllMeta) {
+          fromPrimary = await primary.getAllMeta();
+        } else if (primary.getAll) {
+          fromPrimary = (await primary.getAll()).map((b) => bookMetaOf(b));
+        } else {
+          const single = await primary.get();
+          fromPrimary = single ? [bookMetaOf(single)] : [];
+        }
+      } catch (err) {
+        primaryError = err;
+      }
+
+      const fromFallback = await fallback.get();
+      if (primaryError !== null) {
+        if (fromFallback) return [bookMetaOf(fromFallback)];
+        throw primaryError;
+      }
+
+      if (fromFallback) {
+        const fbBook = withId(fromFallback);
+        const fbMeta = bookMetaOf(fbBook);
+        const existingIdx = fromPrimary.findIndex((m) => m.id === fbMeta.id);
+        const existing = existingIdx >= 0 ? fromPrimary[existingIdx] : null;
+        if (!existing || (fbMeta.savedAt ?? 0) > (existing.savedAt ?? 0)) {
+          try {
+            const migrated = primary.put
+              ? await primary.put(fbMeta.id, fbBook)
+              : await primary.set(fbBook);
+            if (migrated) await fallback.delete();
+          } catch {
+            //keep fallback copy if migration fails
+          }
+          if (existingIdx >= 0) fromPrimary[existingIdx] = fbMeta;
+          else fromPrimary.unshift(fbMeta);
+        } else {
+          await fallback.delete().catch(() => {});
+        }
+      }
+
+      return fromPrimary.sort(bySavedAtDesc);
+    },
+
+    async getById(key: string): Promise<SavedBook | null> {
+      let fromPrimary: SavedBook | null = null;
+      let primaryError: unknown = null;
+      try {
+        if (primary.getById) {
+          fromPrimary = await primary.getById(key);
+        } else {
+          const single = await primary.get();
+          fromPrimary = single && (single.id ?? CURRENT_BOOK_KEY) === key ? withId(single) : null;
+        }
+      } catch (err) {
+        primaryError = err;
+      }
+      //a newer fallback copy wins when its migration back into primary failed
+      const fromFallback = await fallback.get();
+      if (fromFallback && (fromFallback.id ?? CURRENT_BOOK_KEY) === key) {
+        if (!fromPrimary || (fromFallback.savedAt ?? 0) > (fromPrimary.savedAt ?? 0)) {
+          return withId(fromFallback);
+        }
+      }
+      if (primaryError !== null) throw primaryError;
+      return fromPrimary;
     },
 
     async put(key: string, book: SavedBook): Promise<boolean> {

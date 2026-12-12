@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 import { clearHistory, flushHistory } from './utils/storage';
 
@@ -61,6 +61,36 @@ function seed({ book, text }: { book?: { position: number; perSession: number };
     localStorage.setItem('sumiuchi_book_position_v1', String(book.position));
     localStorage.setItem('sumiuchi_custom_source_v1', 'book');
   }
+}
+
+async function seedV1Books(books: { id: string; title: string; lines: string[]; savedAt: number }[]) {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open('sumiuchi_books_v1', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('books');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('books', 'readwrite');
+    for (const b of books) {
+      tx.objectStore('books').put(
+        {
+          version: 1,
+          id: b.id,
+          title: b.title,
+          order: 'sequential',
+          perSession: 2,
+          position: 0,
+          savedAt: b.savedAt,
+          sentences: b.lines.map((t) => ({ t, k: t, d: 0 })),
+        },
+        b.id
+      );
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
 }
 
 const currentLine = () => document.querySelector('p.sentence-text')?.textContent ?? '';
@@ -173,6 +203,38 @@ describe('App flows', () => {
 
     await waitFor(() => expect(currentLine()).toBe('ねこがすき'));
     expect(localStorage.getItem('sumiuchi_custom_source_v1')).toBe('text');
+  });
+
+  it('migrates v1 books, switches shelf books with a lazy preview and keeps bookmarks across reloads', async () => {
+    seed({});
+    const other = [...BOOK_LINES].reverse();
+    await seedV1Books([
+      { id: 'b-1', title: 'テスト本', lines: BOOK_LINES, savedAt: 1 },
+      { id: 'b-2', title: 'もう一冊', lines: other, savedAt: 2 },
+    ]);
+    localStorage.setItem('sumiuchi_custom_source_v1', 'book');
+    localStorage.setItem('sumiuchi_active_book_id_v1', 'b-2');
+    localStorage.setItem('sumiuchi_book_positions_v1', JSON.stringify({ 'b-1': 2, 'b-2': 1 }));
+
+    const first = render(<App />);
+    await waitFor(() => expect(currentLine()).toBe(other[1]));
+
+    fireEvent.click(screen.getByTitle(/もう一冊/));
+    const shelf = await screen.findByRole('group', { name: 'Saved books' });
+    fireEvent.click(within(shelf).getByText('テスト本').closest('button')!);
+    await waitFor(() =>
+      expect(document.querySelector('.epub-start-preview')?.textContent).toBe(BOOK_LINES[2])
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(currentLine()).toBe(BOOK_LINES[2]));
+    expect(localStorage.getItem('sumiuchi_active_book_id_v1')).toBe('b-1');
+
+    await typeLine(BOOK_LINES[2]);
+    expect(localStorage.getItem('sumiuchi_book_position_v1')).toBe('3');
+
+    first.unmount();
+    render(<App />);
+    await waitFor(() => expect(currentLine()).toBe(BOOK_LINES[3]));
   });
 
   it('Tab restarts a run in progress without saving it', async () => {

@@ -9,6 +9,7 @@ import {
   deleteBookById,
   getSavedCustomSourceHint,
   loadBook,
+  loadBookById,
   loadBooksWithStatus,
   loadBookWithStatus,
   loadCustomSource,
@@ -522,7 +523,7 @@ describe('multi-book shelf', () => {
     if (!res.ok) return;
     expect(res.books).toHaveLength(2);
     expect(res.books.map((x) => x.title)).toEqual(['吾輩は猫である', '坊っちゃん']);
-    expect(res.books[0].sentences).toHaveLength(5);
+    expect(res.books[0].total).toBe(5);
   });
 
   it('deleteBookById removes only that book and promotes the next remaining book', async () => {
@@ -541,5 +542,85 @@ describe('multi-book shelf', () => {
     expect(res.books).toHaveLength(1);
     expect(res.activeBook?.title).toBe('一冊目');
     expect(res.activeBook?.position).toBe(3);
+  });
+});
+
+describe('lazy shelf loading', () => {
+  function countingStore() {
+    const inner = createMemoryBookStore();
+    const reads = { all: 0, byId: [] as string[] };
+    const counted: BookStore = {
+      ...inner,
+      getAll: () => {
+        reads.all += 1;
+        return inner.getAll!();
+      },
+      getById: (key) => {
+        reads.byId.push(key);
+        return inner.getById!(key);
+      },
+    };
+    return { counted, reads };
+  }
+
+  beforeEach(() => store.clear());
+  afterEach(() => resetBookStore());
+
+  it('reads shelf metadata and only the active book body at startup', async () => {
+    const { counted, reads } = countingStore();
+    setBookStore(counted);
+    const books = ['一', '二', '三'].map((t) => createBook(t, sentences, 'sequential', 3));
+    for (const b of books) await saveBook(b);
+    expect(reads.all).toBe(0);
+    setBookPosition(4, sentences.length, bookIdOf(books[0]));
+
+    const res = await loadBooksWithStatus();
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.books.map((b) => [b.title, b.total])).toEqual([
+      ['三', 10],
+      ['二', 10],
+      ['一', 10],
+    ]);
+    expect(res.books.find((b) => b.title === '一')?.position).toBe(4);
+    expect(res.activeBook?.title).toBe('三');
+    expect(reads.byId).toEqual([bookIdOf(books[2])]);
+    expect(reads.all).toBe(0);
+
+    reads.byId = [];
+    const metaOnly = await loadBooksWithStatus({ loadActive: false });
+    expect(metaOnly.ok && metaOnly.activeBook).toBe(null);
+    expect(metaOnly.ok && metaOnly.activeMeta?.title).toBe('三');
+    expect(reads.byId).toEqual([]);
+
+    const other = await loadBookById(bookIdOf(books[0]));
+    expect(other?.title).toBe('一');
+    expect(other?.position).toBe(4);
+    expect(other?.sentences).toHaveLength(10);
+    expect(await loadBookById('missing')).toBeNull();
+  });
+
+  it('skips a shelf entry whose body is gone and activates the next book', async () => {
+    const inner = createMemoryBookStore();
+    const a = createBook('残る本', sentences, 'sequential', 3);
+    const b = createBook('壊れた本', sentences, 'sequential', 3);
+    setBookStore({ ...inner, getById: async (key) => (key === bookIdOf(b) ? null : inner.getById!(key)) });
+    await saveBook(a);
+    await saveBook(b);
+
+    const res = await loadBooksWithStatus();
+    expect(res.ok && res.activeBook?.title).toBe('残る本');
+    expect(res.ok && res.books.map((m) => m.title)).toEqual(['残る本']);
+  });
+
+  it('prefers a newer fallback copy when loading a body by id', async () => {
+    const primary = createMemoryBookStore();
+    const book = createBook('本', sentences, 'sequential', 3);
+    await primary.put!(bookIdOf(book), book);
+    const newer = { ...book, title: '新しい版', savedAt: (book.savedAt ?? 0) + 10 };
+    store.set(LEGACY_BOOK_KEY, JSON.stringify(newer));
+    setBookStore(createMigratingBookStore(primary, createLocalStorageBookStore()));
+
+    expect((await loadBookById(bookIdOf(book)))?.title).toBe('新しい版');
   });
 });

@@ -66,6 +66,8 @@ export default function App() {
   const [settings, setSettings] = useState<UserSettings>(() => loadSettings());
   const [boot] = useState(bootSession);
   const [category, setCategory] = useState<CategoryId>(boot.category);
+  const categoryRef = useRef(category);
+  categoryRef.current = category;
   const [lastSentenceCategory, setLastSentenceCategory] = useState<CategoryId>(boot.lastSentenceCategory);
   const [mode, setMode] = useState<SessionMode>(boot.mode);
   //modes to restore when switching between sentence categories and words
@@ -364,9 +366,10 @@ export default function App() {
     startCustom(undefined, book.order);
   };
 
-  const handleDeleteBook = (bookId?: string) => {
-    const { nextBook, fallbackText } = custom.removeBook(bookId);
-    if (category !== 'custom') return;
+  const handleDeleteBook = async (bookId?: string) => {
+    const removed = await custom.removeBook(bookId);
+    if (!removed || categoryRef.current !== 'custom') return;
+    const { nextBook, fallbackText } = removed;
     if (nextBook) {
       resetSession('custom', { type: 'all' }, { customOrder: nextBook.order });
     } else if (!custom.isBookActive()) {
