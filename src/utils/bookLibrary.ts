@@ -1,4 +1,4 @@
-import type { SentenceItem } from '../types';
+import type { BookChapter, SentenceItem } from '../types';
 import {
   CURRENT_BOOK_KEY,
   bookMetaOf,
@@ -28,6 +28,8 @@ export interface SavedBook {
   savedAt?: number;
   //every typeable sentence in book order, stored compactly
   sentences: CompactSentence[];
+  //missing on books imported before chapters were kept
+  chapters?: BookChapter[];
 }
 
 //t = text, k = kana, d = difficulty, r = rubyWords, n = nameWords
@@ -179,7 +181,8 @@ export function createBook(
   title: string,
   sentences: SentenceItem[],
   order: SavedBook['order'],
-  perSession: number
+  perSession: number,
+  chapters: BookChapter[] = []
 ): SavedBook {
   const savedAt = nextSavedAt();
   return {
@@ -197,6 +200,7 @@ export function createBook(
       ...(s.rubyWords?.length ? { r: s.rubyWords } : {}),
       ...(s.nameWords?.length ? { n: s.nameWords } : {}),
     })),
+    ...(chapters.length > 1 ? { chapters } : {}),
   };
 }
 

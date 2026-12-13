@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { CategoryId, RunResult, SentenceItem } from '../types';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
 import { computeNiceScale } from '../utils/profileCharts';
@@ -329,6 +329,7 @@ export function ResultsScreen({
 
   const [shareOpen, setShareOpen] = useState(false);
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const toggleRun = useCallback((id: string) => setExpandedRunId((cur) => (cur === id ? null : id)), []);
   const [confirmClear, setConfirmClear] = useState(false);
   const bestIdByMode = useMemo(() => getBestIdByMode(history), [history]);
   const share = useExitTransition(shareOpen);
@@ -568,7 +569,7 @@ export function ResultsScreen({
                     language={language}
                     isPersonalBest={bestIdByMode.get(item.modeLabel) === item.id}
                     expanded={expandedRunId === item.id}
-                    onToggle={() => setExpandedRunId(expandedRunId === item.id ? null : item.id)}
+                    onToggle={toggleRun}
                     onRetrySentences={onRetrySentences}
                   />
                 ))}

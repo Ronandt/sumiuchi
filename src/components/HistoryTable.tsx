@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, memo, type ReactNode } from 'react';
 import type { CategoryId, RunResult, SentenceItem, WordReveal } from '../types';
 import { formatModeLabel, getUiCopy, type UiLanguage } from '../utils/i18n';
 
@@ -91,12 +91,13 @@ interface HistoryRunRowProps {
   language: UiLanguage;
   isPersonalBest?: boolean;
   expanded: boolean;
-  onToggle: () => void;
+  onToggle: (id: string) => void;
   onRetrySentences?: (sentences: SentenceItem[]) => void;
 }
 
-//one run: summary row + expandable lines with their revealed readings
-export function HistoryRunRow({
+//one run: summary row + expandable lines with their revealed readings.
+//memo'd so expanding one of hundreds of rows doesn't re-render the rest
+export const HistoryRunRow = memo(function HistoryRunRow({
   item,
   language,
   isPersonalBest = false,
@@ -108,10 +109,11 @@ export function HistoryRunRow({
   const sentences = item.sentences ?? [];
   const canExpand = sentences.length > 0;
   const isOpen = canExpand && expanded;
+  const toggle = () => onToggle(item.id);
 
   const revealsByText = new Map<string, WordReveal[]>();
   const seenRevealKeysByText = new Map<string, Set<string>>();
-  for (const r of Array.isArray(item.reveals) ? item.reveals : []) {
+  for (const r of isOpen && Array.isArray(item.reveals) ? item.reveals : []) {
     if (!r.vocab || !r.furigana) continue;
     let seen = seenRevealKeysByText.get(r.sentenceText);
     if (!seen) {
@@ -130,14 +132,14 @@ export function HistoryRunRow({
     <Fragment>
       <tr
         className={canExpand ? `history-row-expandable ${isOpen ? 'is-expanded' : ''}` : undefined}
-        onClick={canExpand ? onToggle : undefined}
+        onClick={canExpand ? toggle : undefined}
         onKeyDown={
           canExpand
             ? (e) => {
                 if (e.key !== 'Enter' && e.key !== ' ') return;
                 if ((e.target as HTMLElement | null)?.closest('button, a')) return;
                 e.preventDefault();
-                onToggle();
+                toggle();
               }
             : undefined
         }
@@ -218,4 +220,4 @@ export function HistoryRunRow({
       )}
     </Fragment>
   );
-}
+});

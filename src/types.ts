@@ -10,6 +10,12 @@ export type CategoryId =
   | 'words'
   | 'custom';
 
+//where a chapter starts in a saved book's sentence list
+export interface BookChapter {
+  title: string;
+  start: number;
+}
+
 export interface SentenceItem {
   id: string;
   category: Exclude<CategoryId, 'all'>;

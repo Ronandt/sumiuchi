@@ -20,6 +20,8 @@ export const EPUB_MAX_LEN = 150;
 export interface EpubCandidate extends SentenceItem {
   //has katakana ruby over kanji (ateji like 本気 → マジ), dropped when skipAteji is on
   ateji: boolean;
+  //index into the extraction's chapterTitles, -1 before the first chapter
+  chapter: number;
 }
 
 const KATA_IN_RUBY_RE = /[ァ-ヶー]/;
@@ -88,7 +90,8 @@ function hasUnusualReading(base: string, rubyReading: string, tokenizer: Kuromoj
 export function buildCandidate(
   sentSpans: RawSpan[],
   tokenizer: KuromojiTokenizer,
-  title: string
+  title: string,
+  chapter = -1
 ): EpubCandidate | null {
   const plain = spansText(sentSpans);
   if (!isCandidateText(plain)) return null;
@@ -138,6 +141,7 @@ export function buildCandidate(
     difficulty: classifySentence(plain, rubyCount).difficulty,
     source: title,
     ateji,
+    chapter,
   };
 
   if (rubyWordsSet.size > 0) {

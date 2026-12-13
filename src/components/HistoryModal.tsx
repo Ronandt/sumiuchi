@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { RunResult, SentenceItem } from '../types';
 import type { PersonalBestsMap } from '../utils/storage';
 import {
@@ -49,6 +49,9 @@ const CANONICAL_MODE_ORDER = [
   'エンドレス',
 ];
 
+//rendering all 500 runs at once made the tab slow to open
+const HISTORY_PAGE_SIZE = 50;
+
 type HistoryTab = 'stats' | 'history' | 'reveals';
 const HISTORY_TABS: HistoryTab[] = ['stats', 'history', 'reveals'];
 
@@ -85,6 +88,8 @@ export function HistoryModal({
 
   const [tab, setTab] = useState<HistoryTab>('stats');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [runsShown, setRunsShown] = useState(HISTORY_PAGE_SIZE);
+  const toggleRun = useCallback((id: string) => setExpandedId((cur) => (cur === id ? null : id)), []);
   //clearing is permanent, so it takes a second click
   const [confirmClear, setConfirmClear] = useState(false);
   const [exportStatus, setExportStatus] = useState<'copied' | 'error' | null>(null);
@@ -101,8 +106,11 @@ export function HistoryModal({
 
   const selectTab = (next: HistoryTab) => {
     setTab(next);
-    if (next !== 'history') setConfirmClear(false);
-    bodyRef.current?.scrollTo({ top: 0 });
+    if (next !== 'history') {
+      setConfirmClear(false);
+      setRunsShown(HISTORY_PAGE_SIZE);
+    }
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
   };
 
   const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -504,19 +512,31 @@ export function HistoryModal({
               <table className="history-table">
                 <HistoryTableHead language={language} />
                 <tbody>
-                  {history.map((item) => (
+                  {history.slice(0, runsShown).map((item) => (
                     <HistoryRunRow
                       key={item.id}
                       item={item}
                       language={language}
                       isPersonalBest={bestIdByMode.get(item.modeLabel) === item.id}
                       expanded={expandedId === item.id}
-                      onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
+                      onToggle={toggleRun}
                       onRetrySentences={onRetrySentences}
                     />
                   ))}
                 </tbody>
               </table>
+              {history.length > runsShown && (
+                <button
+                  type="button"
+                  className="quiet-action history-more-btn"
+                  onClick={() => setRunsShown((n) => n + HISTORY_PAGE_SIZE)}
+                  data-history-more="true"
+                >
+                  {language === 'en'
+                    ? `Show ${Math.min(HISTORY_PAGE_SIZE, history.length - runsShown)} more · ${runsShown} of ${history.length}`
+                    : `さらに${Math.min(HISTORY_PAGE_SIZE, history.length - runsShown)}件表示（${history.length}件中${runsShown}件）`}
+                </button>
+              )}
             </div>
           ) : revealsContent}
         </div>

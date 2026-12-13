@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SentenceItem } from '../types';
+import type { BookChapter, SentenceItem } from '../types';
 import {
   MAX_SAVED_BOOKS,
   advanceBookPosition,
@@ -34,12 +34,13 @@ export interface BookInfo {
   total: number;
   order: BookOrder;
   perSession: number;
+  chapters?: BookChapter[];
 }
 
 function describeBook(meta: BookMeta | null): BookInfo | null {
   if (!meta) return null;
-  const { id, title, position, total, order, perSession } = meta;
-  return { id, title, position, total, order, perSession };
+  const { id, title, position, total, order, perSession, chapters } = meta;
+  return { id, title, position, total, order, perSession, ...(chapters ? { chapters } : {}) };
 }
 
 const toMeta = (book: SavedBook | BookMeta): BookMeta => ('sentences' in book ? bookMetaOf(book) : book);
@@ -252,7 +253,7 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
 
   const applyBook = useCallback(
     (result: EpubImportResult, options: EpubImportOptions): SavedBook => {
-      const book = createBook(result.title, result.sentences, options.order, options.maxSentences);
+      const book = createBook(result.title, result.sentences, options.order, options.maxSentences, result.chapters);
       failedBodyIdsRef.current.delete(bookIdOf(book));
       supersedeLoad();
       //even if storage is blocked, this session still works in memory

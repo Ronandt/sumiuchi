@@ -2,7 +2,7 @@
 import { getTokenizer } from './kuromoji';
 import { buildCandidate, type EpubCandidate, type RawSpan } from './epubSentences';
 
-export type EpubWorkerRequest = { sentences: RawSpan[][]; title: string };
+export type EpubWorkerRequest = { sentences: RawSpan[][]; chapterOf: number[]; title: string };
 export type EpubWorkerMessage =
   | { type: 'progress'; done: number; total: number }
   | { type: 'done'; candidates: EpubCandidate[] }
@@ -22,12 +22,12 @@ tokenizerReady.catch(() => {});
 scope.onmessage = async (e) => {
   try {
     const tokenizer = await tokenizerReady;
-    const { sentences, title } = e.data;
+    const { sentences, chapterOf, title } = e.data;
     const seen = new Set<string>();
     const candidates: EpubCandidate[] = [];
     post({ type: 'progress', done: 0, total: sentences.length });
     for (let i = 0; i < sentences.length; i++) {
-      const item = buildCandidate(sentences[i], tokenizer, title);
+      const item = buildCandidate(sentences[i], tokenizer, title, chapterOf[i] ?? -1);
       if (item && !seen.has(item.text)) {
         seen.add(item.text);
         candidates.push(item);

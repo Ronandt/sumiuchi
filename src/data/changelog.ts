@@ -8,6 +8,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-13',
+    items: {
+      en: [
+        'Saved EPUB books now remember their chapters: pick one to jump straight to it (books imported before this need a re-import).',
+        'The History tab shows 50 runs at a time and opens faster.',
+      ],
+      ja: [
+        '保存したEPUBの章を記録し、章を選んでそこから始められるように（以前に読み込んだ本は再読み込みが必要）。',
+        '履歴タブを50件ずつ表示にし、開くのを高速化。',
+      ],
+    },
+  },
+  {
     date: '2026-12-12',
     items: {
       en: [

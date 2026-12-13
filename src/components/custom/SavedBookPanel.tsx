@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { BookOrder } from '../../session/useCustomSource';
+import type { BookChapter } from '../../types';
 import { toAsciiDigits } from './EpubControls';
 
 export interface SavedBookSummary {
@@ -9,7 +10,11 @@ export interface SavedBookSummary {
   total: number;
   order: BookOrder;
   perSession: number;
+  chapters?: BookChapter[];
 }
+
+//past this the progress-bar ticks turn into a smear
+const MAX_CHAPTER_TICKS = 60;
 
 interface SavedBookPanelProps {
   book: SavedBookSummary;
@@ -46,6 +51,10 @@ export function SavedBookPanel({
   const startMoved = sequential && startIndex !== position;
   const preview = total > 0 ? (getBookSentence?.(startIndex, book.id) ?? null) : null;
   const startNote = startMoved ? (isEn ? 'starts here' : '開始') : isEn ? 'picks up where you stopped' : '再開';
+  const chapters = (book.chapters ?? []).filter((c) => c.start < total);
+  //last chapter starting at or before the chosen sentence; -1 for front matter before chapter 1
+  let chapterIndex = -1;
+  while (chapterIndex + 1 < chapters.length && chapters[chapterIndex + 1].start <= startIndex) chapterIndex++;
 
   return (
     <div className="epub-continue" data-epub-continue="true">
@@ -66,6 +75,31 @@ export function SavedBookPanel({
               />
               {isEn ? `of ${total} · ${startNote}` : `文目から${startNote}（全${total}文）`}
             </span>
+            {chapters.length > 1 && (
+              <label className="panel-subtitle epub-chapter-line">
+                {isEn ? 'Chapter' : '章'}
+                <select
+                  className="epub-chapter-select"
+                  value={chapterIndex}
+                  onChange={(e) => {
+                    const picked = chapters[Number(e.target.value)];
+                    if (picked) onStartInputChange(String(picked.start + 1));
+                  }}
+                  data-epub-chapter-select="true"
+                >
+                  {chapterIndex === -1 && (
+                    <option value={-1} disabled>
+                      {isEn ? 'Before chapter 1' : '本文の前'}
+                    </option>
+                  )}
+                  {chapters.map((c, i) => (
+                    <option key={c.start} value={i}>
+                      {`${i + 1}. ${c.title}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div
               className="epub-progress is-seekable"
               aria-hidden="true"
@@ -76,6 +110,11 @@ export function SavedBookPanel({
               }}
             >
               <div className="epub-progress-fill" style={{ width: `${(startIndex / Math.max(1, total)) * 100}%` }} />
+              {chapters.length > 1 &&
+                chapters.length <= MAX_CHAPTER_TICKS &&
+                chapters.slice(1).map((c) => (
+                  <span key={c.start} className="epub-progress-tick" style={{ left: `${(c.start / total) * 100}%` }} />
+                ))}
             </div>
             {preview && (
               <p className="epub-start-preview" lang="ja">

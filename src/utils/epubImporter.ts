@@ -88,33 +88,68 @@ function collectNodeSpans(node: Node, out: RawSpan[]): void {
   }
 }
 
-function extractParagraphsFromXhtml(xhtml: string): RawSpan[][] {
+const MAX_CHAPTER_TITLE = 40;
+
+//ruby bases only, whitespace collapsed (toc labels and headings often carry furigana)
+function plainLabel(el: Element): string {
+  const spans: RawSpan[] = [];
+  collectNodeSpans(el, spans);
+  const text = spansText(spans).replace(/[\s\u3000]+/g, ' ').trim();
+  return text.length > MAX_CHAPTER_TITLE ? `${text.slice(0, MAX_CHAPTER_TITLE)}…` : text;
+}
+
+type TocEntry = { fragment: string | null; label: string };
+//label: a toc entry anchored inside the file starts its chapter at this paragraph
+type Paragraph = { spans: RawSpan[]; label?: string };
+
+function extractParagraphsFromXhtml(
+  xhtml: string,
+  anchors: TocEntry[] = []
+): { paragraphs: Paragraph[]; heading: string } {
   const doc = parseXmlDoc(xhtml, true);
   const body = doc.body ?? doc.getElementsByTagName('body')[0] ?? doc.documentElement;
-  if (!body) return [];
+  if (!body) return { paragraphs: [], heading: '' };
+  const headingEl = body.querySelector('h1, h2, h3');
+  const heading = headingEl ? plainLabel(headingEl) : '';
 
-  const blocks = Array.from(body.querySelectorAll('p, li'));
-  const paragraphs: RawSpan[][] = [];
-
-  for (const block of blocks) {
-    const spans: RawSpan[] = [];
-    collectNodeSpans(block, spans);
-    if (spans.length > 0) paragraphs.push(spans);
-  }
-
-  // fallback for epubs if <p> doesn't work
-  if (paragraphs.length === 0) {
-    const divs = Array.from(body.querySelectorAll('div')).filter(
-      (d) => !d.querySelector('div, p')
-    );
-    for (const div of divs) {
+  const collect = (blocks: Element[]) =>
+    blocks.flatMap((el) => {
       const spans: RawSpan[] = [];
-      collectNodeSpans(div, spans);
-      if (spans.length > 0) paragraphs.push(spans);
-    }
+      collectNodeSpans(el, spans);
+      return spans.length > 0 ? [{ el, spans }] : [];
+    });
+
+  let found = collect(Array.from(body.querySelectorAll('p, li')));
+  // fallback for epubs if <p> doesn't work
+  if (found.length === 0) {
+    found = collect(Array.from(body.querySelectorAll('div')).filter((d) => !d.querySelector('div, p')));
   }
 
-  return paragraphs;
+  const paragraphs: Paragraph[] = found.map(({ spans }) => ({ spans }));
+  if (paragraphs.length === 0) return { paragraphs, heading };
+  const hasFileEntry = anchors.some((a) => !a.fragment);
+  for (const { fragment, label } of anchors) {
+    if (!fragment) continue;
+    const byId = doc.getElementById(fragment);
+    const target =
+      byId && body.contains(byId)
+        ? byId
+        : Array.from(body.querySelectorAll('[id]')).find((el) => el.getAttribute('id') === fragment) ?? null;
+    if (!target && hasFileEntry) continue;
+    //first paragraph at or after the anchor (anchors are often empty spans or headings between paragraphs);
+    //a dangling anchor marks the file when nothing else does
+    const idx = target
+      ? found.findIndex(
+          ({ el }) =>
+            el === target ||
+            el.contains(target) ||
+            Boolean(target.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+        )
+      : 0;
+    if (idx !== -1 && !paragraphs[idx].label) paragraphs[idx].label = label;
+  }
+
+  return { paragraphs, heading };
 }
 
 function splitParagraphIntoSentences(spans: RawSpan[]): RawSpan[][] {
@@ -154,6 +189,7 @@ function isRelevantEpubEntry(name: string): boolean {
   return (
     lower === 'meta-inf/container.xml' ||
     lower.endsWith('.opf') ||
+    lower.endsWith('.ncx') ||
     lower.endsWith('.xhtml') ||
     lower.endsWith('.html') ||
     lower.endsWith('.htm')
@@ -162,11 +198,73 @@ function isRelevantEpubEntry(name: string): boolean {
 
 const yieldToPage = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+
+type ManifestItem = { path: string; props: string; type: string };
+
+//zip path -> toc entries pointing into that file, in toc order (epub3 nav, else epub2 ncx)
+function readTocLabels(
+  opfDoc: Document,
+  manifest: Map<string, ManifestItem>,
+  files: Record<string, Uint8Array>
+): Map<string, TocEntry[]> {
+  const labels = new Map<string, TocEntry[]>();
+  const add = (baseDir: string, href: string | null, label: string) => {
+    if (!href || !label) return;
+    const path = resolveZipPath(baseDir, href);
+    const hash = href.indexOf('#');
+    let fragment = hash === -1 ? null : href.slice(hash + 1) || null;
+    if (fragment) {
+      try {
+        fragment = decodeURIComponent(fragment);
+      } catch {
+        //keep it raw
+      }
+    }
+    const list = labels.get(path);
+    if (list) list.push({ fragment, label });
+    else labels.set(path, [{ fragment, label }]);
+  };
+
+  const items = [...manifest.values()];
+  const nav = items.find((m) => m.props.split(/\s+/).includes('nav') && Object.hasOwn(files, m.path));
+  if (nav) {
+    const doc = parseXmlDoc(strFromU8(files[nav.path]), true);
+    const navs = Array.from(doc.getElementsByTagNameNS('*', 'nav'));
+    //epub:type="toc" (landmarks / page-list navs sit alongside it)
+    const toc = navs.find((n) => /\btoc\b/.test(n.getAttribute('epub:type') ?? n.getAttribute('type') ?? '')) ?? navs[0];
+    for (const a of Array.from(toc?.getElementsByTagNameNS('*', 'a') ?? [])) {
+      add(dirOf(nav.path), a.getAttribute('href'), plainLabel(a));
+    }
+  }
+  if (labels.size > 0) return labels;
+
+  const tocId = opfDoc.querySelector('spine')?.getAttribute('toc');
+  const ncx =
+    (tocId ? manifest.get(tocId) : undefined) ?? items.find((m) => m.type === 'application/x-dtbncx+xml');
+  if (ncx && Object.hasOwn(files, ncx.path)) {
+    const doc = parseXmlDoc(strFromU8(files[ncx.path]));
+    for (const point of Array.from(doc.getElementsByTagNameNS('*', 'navPoint'))) {
+      //a navPoint's own label and content come before its nested navPoints
+      const label = point.getElementsByTagNameNS('*', 'navLabel')[0];
+      const content = point.getElementsByTagNameNS('*', 'content')[0];
+      if (label && content) add(dirOf(ncx.path), content.getAttribute('src'), plainLabel(label));
+    }
+  }
+  return labels;
+}
+
 //unzip + dom parse on the page (DOMParser doesn't exist in workers), yielding per chapter
-async function readRawSentences(
+export async function readRawSentences(
   file: File,
   signal?: AbortSignal
-): Promise<{ title: string; sentences: RawSpan[][]; chaptersScanned: number }> {
+): Promise<{
+  title: string;
+  sentences: RawSpan[][];
+  chapterOf: number[];
+  chapterTitles: string[];
+  chaptersScanned: number;
+}> {
   const buf = new Uint8Array(await file.arrayBuffer());
   let totalTextBytes = 0;
   const files = unzipSync(buf, {
@@ -197,9 +295,10 @@ async function readRawSentences(
 
   let title = file.name.replace(/\.epub$/i, '');
   const chapterPaths: string[] = [];
+  let tocLabels = new Map<string, TocEntry[]>();
 
   if (opfPath && hasEntry(opfPath)) {
-    const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
+    const opfDir = dirOf(opfPath);
     const opfDoc = parseXmlDoc(strFromU8(files[opfPath]));
 
     const titleEl =
@@ -208,19 +307,24 @@ async function readRawSentences(
       title = titleEl.textContent.trim();
     }
 
-    const manifestMap = new Map<string, string>();
+    const manifestMap = new Map<string, ManifestItem>();
     for (const item of Array.from(opfDoc.querySelectorAll('manifest > item'))) {
       const id = item.getAttribute('id');
       const href = item.getAttribute('href');
       if (id && href) {
-        manifestMap.set(id, resolveZipPath(opfDir, href));
+        manifestMap.set(id, {
+          path: resolveZipPath(opfDir, href),
+          props: item.getAttribute('properties') ?? '',
+          type: item.getAttribute('media-type') ?? '',
+        });
       }
     }
+    tocLabels = readTocLabels(opfDoc, manifestMap, files);
 
     for (const ref of Array.from(opfDoc.querySelectorAll('spine > itemref'))) {
       const idref = ref.getAttribute('idref');
       if (!idref) continue;
-      const resolved = manifestMap.get(idref);
+      const resolved = manifestMap.get(idref)?.path;
       if (resolved && hasEntry(resolved)) {
         chapterPaths.push(resolved);
       }
@@ -236,22 +340,43 @@ async function readRawSentences(
     }
   }
 
+  //files without their own toc entry (or heading) continue the previous chapter
+  const useToc = tocLabels.size > 0;
   const sentences: RawSpan[][] = [];
+  const chapterOf: number[] = [];
+  const chapterTitles: string[] = [];
+  let chapter = -1;
   let chaptersScanned = 0;
   for (const chPath of chapterPaths) {
     const entry = hasEntry(chPath) ? files[chPath] : undefined;
     if (!entry) continue;
     chaptersScanned += 1;
-    for (const para of extractParagraphsFromXhtml(strFromU8(entry))) {
-      for (const rawSent of splitParagraphIntoSentences(para)) {
-        if (isCandidateText(spansText(rawSent))) sentences.push(rawSent);
+    const toc = useToc ? (tocLabels.get(chPath) ?? []) : [];
+    const { paragraphs, heading } = extractParagraphsFromXhtml(strFromU8(entry), toc);
+    //on image-only divider pages (0 paragraphs), a fragment-only toc entry still starts the chapter
+    const label = useToc
+      ? (toc.find((t) => !t.fragment)?.label ?? (paragraphs.length === 0 ? toc[0]?.label : undefined))
+      : heading;
+    if (label) {
+      chapterTitles.push(label);
+      chapter = chapterTitles.length - 1;
+    }
+    for (const para of paragraphs) {
+      if (para.label) {
+        chapterTitles.push(para.label);
+        chapter = chapterTitles.length - 1;
+      }
+      for (const rawSent of splitParagraphIntoSentences(para.spans)) {
+        if (!isCandidateText(spansText(rawSent))) continue;
+        sentences.push(rawSent);
+        chapterOf.push(chapter);
       }
     }
     await yieldToPage();
     signal?.throwIfAborted();
   }
 
-  return { title, sentences, chaptersScanned };
+  return { title, sentences, chapterOf, chapterTitles, chaptersScanned };
 }
 
 function abortError(): DOMException {
@@ -279,7 +404,10 @@ export async function extractEpub(
 
   try {
     onProgress?.('unzip');
-    const { title, sentences, chaptersScanned } = await Promise.race([readRawSentences(file, signal), aborted]);
+    const { title, sentences, chapterOf, chapterTitles, chaptersScanned } = await Promise.race([
+      readRawSentences(file, signal),
+      aborted,
+    ]);
 
     onProgress?.('dict');
     const done = new Promise<EpubCandidate[]>((resolve, reject) => {
@@ -291,9 +419,9 @@ export async function extractEpub(
       };
       worker.onerror = (e) => reject(new Error(e.message || 'EPUB worker failed'));
     });
-    worker.postMessage({ sentences, title } satisfies EpubWorkerRequest);
+    worker.postMessage({ sentences, chapterOf, title } satisfies EpubWorkerRequest);
     const candidates = await Promise.race([done, aborted]);
-    return { title, candidates, chaptersScanned };
+    return { title, candidates, chapterTitles, chaptersScanned };
   } finally {
     signal?.removeEventListener('abort', onAbort);
     worker.terminate();

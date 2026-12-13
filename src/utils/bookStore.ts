@@ -1,3 +1,4 @@
+import type { BookChapter } from '../types';
 import type { SavedBook } from './bookLibrary';
 
 export interface BookMeta {
@@ -8,6 +9,7 @@ export interface BookMeta {
   position: number;
   savedAt?: number;
   total: number;
+  chapters?: BookChapter[];
 }
 
 //storage-agnostic persistence contract for EPUB books (IndexedDB, localStorage fallback, or in-memory for tests)
@@ -45,6 +47,7 @@ export function bookMetaOf(book: SavedBook, key?: string): BookMeta {
     position: book.position,
     ...(book.savedAt !== undefined ? { savedAt: book.savedAt } : {}),
     total: book.sentences.length,
+    ...(book.chapters?.length ? { chapters: book.chapters } : {}),
   };
 }
 
