@@ -182,16 +182,21 @@ export function createBook(
   sentences: SentenceItem[],
   order: SavedBook['order'],
   perSession: number,
-  chapters: BookChapter[] = []
+  chapters: BookChapter[] = [],
+  startAt = 0
 ): SavedBook {
   const savedAt = nextSavedAt();
+  const position =
+    sentences.length > 0 && Number.isFinite(startAt)
+      ? Math.min(Math.max(0, Math.floor(startAt)), sentences.length - 1)
+      : 0;
   return {
     version: 1,
     id: `b-${savedAt}-${Math.random().toString(36).slice(2, 6)}`,
     title,
     order,
     perSession,
-    position: 0,
+    position,
     savedAt,
     sentences: sentences.map((s) => ({
       t: s.text,

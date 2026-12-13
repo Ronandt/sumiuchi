@@ -349,8 +349,8 @@ export default function App() {
     startCustom(parsed);
   };
 
-  const handleApplyBook = (result: EpubImportResult, options: EpubImportOptions) => {
-    custom.applyBook(result, options);
+  const handleApplyBook = (result: EpubImportResult, options: EpubImportOptions, startAt = 0) => {
+    custom.applyBook(result, options, startAt);
     setSettings((prev) => ({ ...prev, customOrder: options.order }));
     startCustom(undefined, options.order);
   };

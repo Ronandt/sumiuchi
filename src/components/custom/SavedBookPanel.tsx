@@ -16,6 +16,98 @@ export interface SavedBookSummary {
 //past this the progress-bar ticks turn into a smear
 const MAX_CHAPTER_TICKS = 60;
 
+export interface BookPositionPickerProps {
+  total: number;
+  startIndex: number;
+  startInput: string;
+  onStartInputChange: (value: string) => void;
+  startNote: string;
+  chapters?: BookChapter[];
+  preview?: string | null;
+  isEn: boolean;
+}
+
+//sentence input + chapter jump + seekable progress bar (shared by saved books and new EPUB imports)
+export function BookPositionPicker({
+  total,
+  startIndex,
+  startInput,
+  onStartInputChange,
+  startNote,
+  chapters: rawChapters,
+  preview,
+  isEn,
+}: Readonly<BookPositionPickerProps>) {
+  const chapters = (rawChapters ?? []).filter((c) => c.start < total);
+  //last chapter starting at or before the chosen sentence; -1 for front matter before chapter 1
+  let chapterIndex = -1;
+  while (chapterIndex + 1 < chapters.length && chapters[chapterIndex + 1].start <= startIndex) chapterIndex++;
+
+  return (
+    <>
+      <span className="panel-subtitle epub-start-line">
+        {isEn ? 'Sentence' : ''}
+        <input
+          type="text"
+          inputMode="numeric"
+          className="epub-num-input epub-start-input"
+          aria-label={isEn ? 'Start from sentence' : '開始する文'}
+          value={startInput}
+          onChange={(e) => onStartInputChange(toAsciiDigits(e.target.value))}
+          onBlur={() => onStartInputChange(String(startIndex + 1))}
+        />
+        {isEn ? `of ${total} · ${startNote}` : `文目から${startNote}（全${total}文）`}
+      </span>
+      {chapters.length > 1 && (
+        <label className="panel-subtitle epub-chapter-line">
+          {isEn ? 'Chapter' : '章'}
+          <select
+            className="epub-chapter-select"
+            value={chapterIndex}
+            onChange={(e) => {
+              const picked = chapters[Number(e.target.value)];
+              if (picked) onStartInputChange(String(picked.start + 1));
+            }}
+            data-epub-chapter-select="true"
+          >
+            {chapterIndex === -1 && (
+              <option value={-1} disabled>
+                {isEn ? 'Before chapter 1' : '本文の前'}
+              </option>
+            )}
+            {chapters.map((c, i) => (
+              <option key={c.start} value={i}>
+                {`${i + 1}. ${c.title}`}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div
+        className="epub-progress is-seekable"
+        aria-hidden="true"
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+          onStartInputChange(String(Math.min(total, Math.floor(frac * total) + 1)));
+        }}
+      >
+        <div className="epub-progress-fill" style={{ width: `${(startIndex / Math.max(1, total)) * 100}%` }} />
+        {chapters.length > 1 &&
+          chapters.length <= MAX_CHAPTER_TICKS &&
+          chapters.slice(1).map((c) => (
+            <span key={c.start} className="epub-progress-tick" style={{ left: `${(c.start / total) * 100}%` }} />
+          ))}
+      </div>
+      {preview && (
+        <p className="epub-start-preview" lang="ja">
+          {preview}
+        </p>
+      )}
+    </>
+  );
+}
+
 interface SavedBookPanelProps {
   book: SavedBookSummary;
   //order picked in the draw controls below (may differ from the saved one)
@@ -28,6 +120,8 @@ interface SavedBookPanelProps {
   //startAt: 0-based sentence to resume from, or null to keep the bookmark
   onContinue: (startAt: number | null) => void;
   onDelete: () => void;
+  //when true, the modal footer renders the primary Continue/Start here button
+  hidePrimaryAction?: boolean;
 }
 
 //the imported book: pick a start sentence (sequential only), tweak the draw, continue or remove
@@ -41,6 +135,7 @@ export function SavedBookPanel({
   getBookSentence,
   onContinue,
   onDelete,
+  hidePrimaryAction = false,
 }: Readonly<SavedBookPanelProps>) {
   const { position, total } = book;
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -51,77 +146,22 @@ export function SavedBookPanel({
   const startMoved = sequential && startIndex !== position;
   const preview = total > 0 ? (getBookSentence?.(startIndex, book.id) ?? null) : null;
   const startNote = startMoved ? (isEn ? 'starts here' : '開始') : isEn ? 'picks up where you stopped' : '再開';
-  const chapters = (book.chapters ?? []).filter((c) => c.start < total);
-  //last chapter starting at or before the chosen sentence; -1 for front matter before chapter 1
-  let chapterIndex = -1;
-  while (chapterIndex + 1 < chapters.length && chapters[chapterIndex + 1].start <= startIndex) chapterIndex++;
 
   return (
     <div className="epub-continue" data-epub-continue="true">
       <div className="epub-continue-main">
         <span className="epub-filename">{book.title}</span>
         {sequential ? (
-          <>
-            <span className="panel-subtitle epub-start-line">
-              {isEn ? 'Sentence' : ''}
-              <input
-                type="text"
-                inputMode="numeric"
-                className="epub-num-input epub-start-input"
-                aria-label={isEn ? 'Start from sentence' : '開始する文'}
-                value={startInput}
-                onChange={(e) => onStartInputChange(toAsciiDigits(e.target.value))}
-                onBlur={() => onStartInputChange(String(startIndex + 1))}
-              />
-              {isEn ? `of ${total} · ${startNote}` : `文目から${startNote}（全${total}文）`}
-            </span>
-            {chapters.length > 1 && (
-              <label className="panel-subtitle epub-chapter-line">
-                {isEn ? 'Chapter' : '章'}
-                <select
-                  className="epub-chapter-select"
-                  value={chapterIndex}
-                  onChange={(e) => {
-                    const picked = chapters[Number(e.target.value)];
-                    if (picked) onStartInputChange(String(picked.start + 1));
-                  }}
-                  data-epub-chapter-select="true"
-                >
-                  {chapterIndex === -1 && (
-                    <option value={-1} disabled>
-                      {isEn ? 'Before chapter 1' : '本文の前'}
-                    </option>
-                  )}
-                  {chapters.map((c, i) => (
-                    <option key={c.start} value={i}>
-                      {`${i + 1}. ${c.title}`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <div
-              className="epub-progress is-seekable"
-              aria-hidden="true"
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
-                onStartInputChange(String(Math.min(total, Math.floor(frac * total) + 1)));
-              }}
-            >
-              <div className="epub-progress-fill" style={{ width: `${(startIndex / Math.max(1, total)) * 100}%` }} />
-              {chapters.length > 1 &&
-                chapters.length <= MAX_CHAPTER_TICKS &&
-                chapters.slice(1).map((c) => (
-                  <span key={c.start} className="epub-progress-tick" style={{ left: `${(c.start / total) * 100}%` }} />
-                ))}
-            </div>
-            {preview && (
-              <p className="epub-start-preview" lang="ja">
-                {preview}
-              </p>
-            )}
-          </>
+          <BookPositionPicker
+            total={total}
+            startIndex={startIndex}
+            startInput={startInput}
+            onStartInputChange={onStartInputChange}
+            startNote={startNote}
+            chapters={book.chapters}
+            preview={preview}
+            isEn={isEn}
+          />
         ) : (
           <span className="panel-subtitle">{isEn ? `${total} sentences · shuffled` : `全${total}文・ランダム`}</span>
         )}
@@ -163,14 +203,16 @@ export function SavedBookPanel({
             {isEn ? 'Start over' : '最初から'}
           </button>
         )}
-        <button
-          type="button"
-          className="editorial-btn-primary"
-          onClick={() => onContinue(startMoved ? startIndex : null)}
-          data-epub-continue-btn="true"
-        >
-          {startMoved ? (isEn ? 'Start here' : 'ここから') : isEn ? 'Continue' : '続きから'}
-        </button>
+        {!hidePrimaryAction && (
+          <button
+            type="button"
+            className="editorial-btn-primary"
+            onClick={() => onContinue(startMoved ? startIndex : null)}
+            data-epub-continue-btn="true"
+          >
+            {startMoved ? (isEn ? 'Start here' : 'ここから') : isEn ? 'Continue' : '続きから'}
+          </button>
+        )}
       </div>
     </div>
   );

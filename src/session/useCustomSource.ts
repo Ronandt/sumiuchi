@@ -252,8 +252,15 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
   );
 
   const applyBook = useCallback(
-    (result: EpubImportResult, options: EpubImportOptions): SavedBook => {
-      const book = createBook(result.title, result.sentences, options.order, options.maxSentences, result.chapters);
+    (result: EpubImportResult, options: EpubImportOptions, startAt = 0): SavedBook => {
+      const book = createBook(
+        result.title,
+        result.sentences,
+        options.order,
+        options.maxSentences,
+        result.chapters,
+        startAt
+      );
       failedBodyIdsRef.current.delete(bookIdOf(book));
       supersedeLoad();
       //even if storage is blocked, this session still works in memory

@@ -543,6 +543,15 @@ describe('multi-book shelf', () => {
     expect(res.activeBook?.title).toBe('一冊目');
     expect(res.activeBook?.position).toBe(3);
   });
+
+  it('createBook respects an initial startAt and clamps it to valid bounds', () => {
+    const book = createBook('開始位置テスト', sentences, 'sequential', 5, [], 4);
+    expect(book.position).toBe(4);
+    const clampedHigh = createBook('上限テスト', sentences, 'sequential', 5, [], 999);
+    expect(clampedHigh.position).toBe(sentences.length - 1);
+    const clampedLow = createBook('下限テスト', sentences, 'sequential', 5, [], -3);
+    expect(clampedLow.position).toBe(0);
+  });
 });
 
 describe('lazy shelf loading', () => {

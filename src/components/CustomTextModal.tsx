@@ -7,7 +7,7 @@ import { getNextTabOnKeyDown, useModalFocusTrap } from '../utils/useModalFocusTr
 import { CustomTextPanel } from './custom/CustomTextPanel';
 import { EpubDrawControls, EpubFilterControls, OnOffToggle } from './custom/EpubControls';
 import { EpubDropzone } from './custom/EpubDropzone';
-import { SavedBookPanel, type SavedBookSummary } from './custom/SavedBookPanel';
+import { BookPositionPicker, SavedBookPanel, type SavedBookSummary } from './custom/SavedBookPanel';
 import { useCustomTextDraft } from './custom/useCustomTextDraft';
 import { useEpubImport } from './custom/useEpubImport';
 
@@ -23,7 +23,7 @@ interface CustomTextModalProps {
   mixCustomIntoAll: boolean;
   onToggleMixCustom: (enabled: boolean) => void;
   onApply: (rawText: string, parsed: SentenceItem[]) => void;
-  onApplyBook: (result: EpubImportResult, options: EpubImportOptions) => void;
+  onApplyBook: (result: EpubImportResult, options: EpubImportOptions, startAt?: number) => void;
   //startAt: 0-based sentence to resume from, or null to keep the saved bookmark
   onContinueBook: (
     startAt: number | null,
@@ -87,6 +87,11 @@ export function CustomTextModal({
   });
   const epub = useEpubImport(isEn, epubOptions);
   const [startInput, setStartInput] = useState(String((activeSavedBook?.position ?? 0) + 1));
+  const [importStartInput, setImportStartInput] = useState('1');
+  //reset import start sentence whenever a different file is dropped
+  useEffect(() => {
+    setImportStartInput('1');
+  }, [epub.file]);
   //sync when the selected book changes, finishes loading, or its bookmark moves while open
   useEffect(() => {
     if (!activeSavedBook) return;
@@ -104,7 +109,30 @@ export function CustomTextModal({
   //show the saved book until a new file is dropped
   const continuing = Boolean(activeSavedBook) && !epub.file;
   const drawSettings = { order: epubOptions.order, perSession: epubOptions.maxSentences };
-  const drawControls = <EpubDrawControls options={epubOptions} setOptions={setEpubOptions} isEn={isEn} />;
+  const drawControls = (
+    <EpubDrawControls
+      key={continuing ? (activeSavedBook?.id ?? 'saved') : 'import'}
+      options={epubOptions}
+      setOptions={setEpubOptions}
+      isEn={isEn}
+    />
+  );
+
+  const bookTotal = epub.result?.sentences.length ?? 0;
+  const parsedImportStart = Number(importStartInput);
+  const importStartIndex =
+    Number.isInteger(parsedImportStart) && parsedImportStart >= 1 && bookTotal > 0
+      ? Math.min(parsedImportStart, bookTotal) - 1
+      : 0;
+
+  const savedTotal = activeSavedBook?.total ?? 0;
+  const savedPos = activeSavedBook?.position ?? 0;
+  const parsedSavedStart = Number(startInput);
+  const savedStartIndex =
+    Number.isInteger(parsedSavedStart) && parsedSavedStart >= 1 && savedTotal > 0
+      ? Math.min(parsedSavedStart, savedTotal) - 1
+      : savedPos;
+  const savedStartMoved = epubOptions.order === 'sequential' && savedStartIndex !== savedPos;
 
   const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const next = getNextTabOnKeyDown(e.key, CUSTOM_TABS, tab);
@@ -118,11 +146,11 @@ export function CustomTextModal({
     if (tab === 'text') {
       void draft.start();
     } else if (epub.result && epub.result.sentences.length > 0) {
-      onApplyBook(epub.result, epubOptions);
+      const startAt = epubOptions.order === 'sequential' ? importStartIndex : 0;
+      onApplyBook(epub.result, epubOptions, startAt);
     }
   };
 
-  const bookTotal = epub.result?.sentences.length ?? 0;
   const perSession = epubOptions.maxSentences > 0 ? Math.min(epubOptions.maxSentences, bookTotal) : bookTotal;
   const activeCount = tab === 'text' ? draft.preview.length : perSession;
   const busyLabel = tab === 'text' ? draft.stageLabel : null;
@@ -235,6 +263,7 @@ export function CustomTextModal({
                       getBookSentence={getBookSentence}
                       onContinue={(startAt) => onContinueBook(startAt, drawSettings, activeSavedBook.id)}
                       onDelete={() => onDeleteBook(activeSavedBook.id)}
+                      hidePrimaryAction
                     />
                     <div className="epub-or-divider" aria-hidden="true">
                       <span>
@@ -252,10 +281,12 @@ export function CustomTextModal({
 
                 <EpubDropzone file={epub.file} isEn={isEn} onPick={epub.pick} />
 
-                <div className="epub-params">
-                  {!continuing && drawControls}
-                  <EpubFilterControls options={epubOptions} setOptions={setEpubOptions} isEn={isEn} t={t} />
-                </div>
+                {!continuing && (
+                  <div className="epub-params">
+                    {drawControls}
+                    <EpubFilterControls options={epubOptions} setOptions={setEpubOptions} isEn={isEn} t={t} />
+                  </div>
+                )}
 
                 {epub.stageLabel && (
                   <div className="epub-status" role="status">
@@ -271,24 +302,38 @@ export function CustomTextModal({
 
                 {epub.result && (
                   <div className="editorial-preview">
-                    <div className="panel-subtitle">
-                      {isEn
-                        ? `“${epub.result.title}” · ${bookTotal} typeable sentences · ${
-                            epubOptions.order === 'sequential'
-                              ? 'read in order, remembers your place'
-                              : 'a fresh random set each session'
-                          }`
-                        : `『${epub.result.title}』 · タイプ可能な文 ${bookTotal}文 · ${
-                            epubOptions.order === 'sequential' ? '先頭から順に（続きを記憶）' : '毎回ランダムに出題'
-                          }`}
-                    </div>
+                    {epubOptions.order === 'sequential' ? (
+                      <div className="epub-continue-main">
+                        <span className="epub-filename">{epub.result.title}</span>
+                        <BookPositionPicker
+                          total={bookTotal}
+                          startIndex={importStartIndex}
+                          startInput={importStartInput}
+                          onStartInputChange={setImportStartInput}
+                          startNote={isEn ? 'starts here' : '開始'}
+                          chapters={epub.result.chapters}
+                          isEn={isEn}
+                        />
+                      </div>
+                    ) : (
+                      <div className="panel-subtitle">
+                        {isEn
+                          ? `“${epub.result.title}” · ${bookTotal} typeable sentences · a fresh random set each session`
+                          : `『${epub.result.title}』 · タイプ可能な文 ${bookTotal}文 · 毎回ランダムに出題`}
+                      </div>
+                    )}
                     <div className="editorial-list">
-                      {epub.result.sentences.slice(0, 3).map((item) => (
-                        <div key={item.id} className="editorial-preview-row">
-                          <span className="editorial-preview-text">{item.text}</span>
-                          <span className="editorial-preview-kana">{item.kana}</span>
-                        </div>
-                      ))}
+                      {epub.result.sentences
+                        .slice(
+                          epubOptions.order === 'sequential' ? importStartIndex : 0,
+                          (epubOptions.order === 'sequential' ? importStartIndex : 0) + 3
+                        )
+                        .map((item) => (
+                          <div key={item.id} className="editorial-preview-row">
+                            <span className="editorial-preview-text">{item.text}</span>
+                            <span className="editorial-preview-kana">{item.kana}</span>
+                          </div>
+                        ))}
                     </div>
                   </div>
                 )}
@@ -342,7 +387,16 @@ export function CustomTextModal({
             <button type="button" className="quiet-action" onClick={onClose}>
               {t.customCancel}
             </button>
-            {!(tab === 'epub' && continuing) && (
+            {tab === 'epub' && continuing && activeSavedBook ? (
+              <button
+                type="button"
+                className="editorial-btn-primary"
+                onClick={() => onContinueBook(savedStartMoved ? savedStartIndex : null, drawSettings, activeSavedBook.id)}
+                data-epub-continue-btn="true"
+              >
+                {savedStartMoved ? (isEn ? 'Start here' : 'ここから') : isEn ? 'Continue' : '続きから'}
+              </button>
+            ) : (
               <button
                 type="button"
                 className="editorial-btn-primary"

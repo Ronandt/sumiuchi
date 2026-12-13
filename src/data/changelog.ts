@@ -11,12 +11,12 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-13',
     items: {
       en: [
-        'Saved EPUB books now remember their chapters: pick one to jump straight to it (books imported before this need a re-import).',
-        'The History tab shows 50 runs at a time and opens faster.',
+        'Saved EPUB books now remember their chapters: pick a starting chapter or sentence right when importing or resuming (books imported before this need a re-import).',
+        'The History tab shows 50 runs at a time and dialogs scroll more smoothly.',
       ],
       ja: [
-        '保存したEPUBの章を記録し、章を選んでそこから始められるように（以前に読み込んだ本は再読み込みが必要）。',
-        '履歴タブを50件ずつ表示にし、開くのを高速化。',
+        'EPUBの章を記録し、読み込み直後や再開時に好きな章・文から始められるように（以前に読み込んだ本は再読み込みが必要）。',
+        '履歴タブを50件ずつ表示にし、ダイアログのスクロールも滑らかに。',
       ],
     },
   },
