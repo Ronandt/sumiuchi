@@ -32,8 +32,11 @@ for (const cat of cats) {
         continue;
       }
       const segs = alignTextToKana(s.text, norm, includePunct);
-      if (segs.length === 0 || segs[0].kanaStart !== 0 || segs[segs.length - 1].kanaEnd !== norm.length) {
-        failures.push({ id: s.id, reason: 'bad alignment', includePunct, text: s.text, norm });
+      const badKana = segs.some(
+        (x) => x.kind === 'kana' && normalizeKana(x.text, includePunct) !== norm.slice(x.kanaStart, x.kanaEnd)
+      );
+      if (segs.length === 0 || segs[0].kanaStart !== 0 || segs[segs.length - 1].kanaEnd !== norm.length || badKana) {
+        failures.push({ id: s.id, reason: badKana ? 'kana anchor mismatch' : 'bad alignment', includePunct, text: s.text, norm });
         continue;
       }
       let state = createEngineState(s, includePunct);
