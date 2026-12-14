@@ -12,9 +12,11 @@ export const CHANGELOG: ChangelogEntry[] = [
     items: {
       en: [
         'Redesigned the EPUB dialog: saved and newly uploaded books share one unified layout, drop an .epub anywhere to add it, and books auto-save to your shelf as soon as they finish loading.',
+        'Fixed additional corpus readings (口腔, 響板・響棒, 死人田, etc.) and dropped 1 corrupted source line.',
       ],
       ja: [
         'EPUBダイアログを刷新：保存済み・新規読み込みを同じレイアウトに統一し、どこにドロップしても追加でき、読み込み完了と同時に本棚へ自動保存されるように。',
+        'コーパスの読みを追加点検し、誤読（口腔・響板・死人田など）の修正と破損テキスト1件の除外を実施。',
       ],
     },
   },
