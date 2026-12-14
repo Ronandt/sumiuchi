@@ -90,7 +90,7 @@ export function CustomTextModal({
   const autoSavedRef = useRef<{ file: File; id: string } | null>(null);
   const [autoSavedId, setAutoSavedId] = useState<string | null>(null);
 
-  const draft = useCustomTextDraft(initialText, isEn, closing, onApply);
+  const draft = useCustomTextDraft(initialText, isEn, closing, onApply, tab === 'text');
   const [epubOptions, setEpubOptions] = useState<EpubImportOptions>({
     order: activeSavedBook?.order ?? 'sequential',
     minLength: 15,

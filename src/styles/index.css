@@ -260,17 +260,18 @@ button:focus-visible {
   color: var(--text-muted);
 }
 
-/*both labels share one grid cell so the button never changes width when xp shows*/
+/*xp overlay sits over the label without inflating the button's width next to Settings*/
 .nav-history {
   position: relative;
 }
 
 .nav-swap {
-  display: inline-grid;
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
 }
 
 .nav-swap-item {
-  grid-area: 1 / 1;
   display: inline-flex;
   align-items: baseline;
   justify-content: flex-end;
@@ -279,7 +280,16 @@ button:focus-visible {
   transition: opacity 0.25s ease;
 }
 
-.nav-swap-xp,
+.nav-swap-xp {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--bg);
+}
+
 .nav-history.is-xp .nav-swap-default {
   opacity: 0;
 }
@@ -3032,9 +3042,9 @@ button:focus-visible {
 
 /*modals*/
 
-/*blur the static page behind open modals once instead of backdrop-filter, which Chromium re-runs on every scroll frame*/
-.app-shell:has(> .modal-backdrop:not(.is-closing)) > :not(.modal-backdrop) {
-  filter: blur(6px);
+/*blur the static page behind open modals once via a direct class (no root :has() invalidation)*/
+.app-shell.is-modal-open > :not(.modal-backdrop) {
+  filter: blur(3px);
 }
 
 .modal-backdrop {
@@ -3045,7 +3055,7 @@ button:focus-visible {
   place-items: center;
   padding: 20px;
   z-index: 100;
-  animation: backdropFadeIn 0.16s ease-out;
+  animation: backdropFadeIn 0.12s ease-out;
 }
 
 [data-theme='light'] .modal-backdrop {
@@ -3070,13 +3080,13 @@ button:focus-visible {
   border-radius: 14px;
   padding: 0;
   box-shadow:
-    0 28px 72px rgba(0, 0, 0, 0.62),
-    0 4px 16px rgba(0, 0, 0, 0.32),
+    0 16px 36px rgba(0, 0, 0, 0.5),
+    0 4px 12px rgba(0, 0, 0, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
   transform: translateZ(0);
-  animation: modalCardIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: modalCardIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [data-theme='light'] .modal-card {

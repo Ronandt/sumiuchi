@@ -11,12 +11,13 @@ export function useCustomTextDraft(
   initialText: string,
   isEn: boolean,
   closing: boolean,
-  onApply: (rawText: string, parsed: SentenceItem[]) => void
+  onApply: (rawText: string, parsed: SentenceItem[]) => void,
+  active = true
 ) {
   const [rawText, setRawTextState] = useState(initialText);
   const [stage, setStage] = useState<CustomParseStage | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const preview = useMemo(() => previewCustomText(rawText), [rawText]);
+  const preview = useMemo(() => (active ? previewCustomText(rawText) : []), [active, rawText]);
   const needsReadings = useMemo(() => preview.some((l) => l.needsReading), [preview]);
 
   //bumped on close/unmount/edit so a slow dictionary load can't apply stale text

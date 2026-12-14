@@ -100,8 +100,8 @@ export function HistoryModal({
   const avgKpm = getAverageKpm(profileStats);
   const driveSyncEnabled = isGoogleSyncConfigured();
   const revealedWords = useMemo(
-    () => getRevealCounts(history, profileStats.reveals),
-    [history, profileStats.reveals]
+    () => (tab === 'reveals' ? getRevealCounts(history, profileStats.reveals) : []),
+    [tab, history, profileStats.reveals]
   );
 
   const selectTab = (next: HistoryTab) => {
@@ -220,7 +220,7 @@ export function HistoryModal({
       : null;
 
   //per-mode best KPM & WPM combining all-time persisted bests with recent history
-  const bestIdByMode = useMemo(() => getBestIdByMode(history), [history]);
+  const bestIdByMode = useMemo(() => (tab === 'history' ? getBestIdByMode(history) : new Map<string, string>()), [tab, history]);
   const modeBests = useMemo(() => {
     const map = new Map<string, { modeLabel: string; kpm: number; wpm: number }>();
     for (const [key, best] of Object.entries(bests)) {

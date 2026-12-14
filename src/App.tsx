@@ -273,10 +273,10 @@ export default function App() {
       void loadResultsScreen();
     };
     if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(warm, { timeout: 1500 });
+      const id = window.requestIdleCallback(warm, { timeout: 300 });
       return () => window.cancelIdleCallback(id);
     }
-    const id = window.setTimeout(warm, 600);
+    const id = window.setTimeout(warm, 150);
     return () => window.clearTimeout(id);
   }, []);
 
@@ -457,7 +457,7 @@ export default function App() {
   const focusActive = focus.active && !runResult;
 
   return (
-    <div className={`app-shell ${focusActive ? 'focus-active' : ''}`}>
+    <div className={`app-shell ${focusActive ? 'focus-active' : ''} ${modalOpen ? 'is-modal-open' : ''}`}>
       <Header
         category={category}
         mode={mode}
