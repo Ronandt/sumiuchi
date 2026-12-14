@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { BookOrder } from '../../session/useCustomSource';
 import type { BookChapter } from '../../types';
 import { toAsciiDigits } from './EpubControls';
@@ -27,7 +28,7 @@ export interface BookPositionPickerProps {
   isEn: boolean;
 }
 
-//custom monochrome chapter dropdown so it gets the app's thin scrollbar instead of OS native <select>
+//custom monochrome chapter dropdown portaled to body so .modal-body's overflow/contain never clips it
 function ChapterSelect({
   chapters,
   chapterIndex,
@@ -40,14 +41,37 @@ function ChapterSelect({
   isEn: boolean;
 }>) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const activeOptRef = useRef<HTMLButtonElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = spaceBelow < 160 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(120, Math.min(260, openUp ? spaceAbove : spaceBelow));
+    const maxWidth = Math.min(360, window.innerWidth - 24);
+    const left = Math.min(rect.left, window.innerWidth - Math.max(220, Math.min(rect.width, maxWidth)) - 12);
+    setMenuStyle({
+      position: 'fixed',
+      left: Math.max(12, left),
+      ...(openUp ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+      minWidth: Math.max(220, rect.width),
+      maxWidth,
+      maxHeight,
+    });
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     activeOptRef.current?.scrollIntoView?.({ block: 'nearest' });
     const onPointerDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -55,11 +79,19 @@ function ChapterSelect({
         setOpen(false);
       }
     };
+    const onScroll = (e: Event) => {
+      if (menuRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onScroll);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
     };
   }, [open]);
 
@@ -71,8 +103,9 @@ function ChapterSelect({
       : `${chapterIndex + 1}. ${chapters[chapterIndex].title}`;
 
   return (
-    <div className="epub-chapter-wrap" ref={wrapRef}>
+    <div className="epub-chapter-wrap">
       <button
+        ref={triggerRef}
         type="button"
         role="combobox"
         aria-expanded={open}
@@ -98,29 +131,37 @@ function ChapterSelect({
           <path d="M3 4.5L6 7.5L9 4.5" />
         </svg>
       </button>
-      {open && (
-        <div className="epub-chapter-menu" role="listbox" aria-label={isEn ? 'Chapter' : '章'}>
-          {chapters.map((c, i) => {
-            const selected = i === chapterIndex;
-            return (
-              <button
-                key={c.start}
-                ref={selected ? activeOptRef : undefined}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                className={`epub-chapter-option ${selected ? 'active' : ''}`}
-                onClick={() => {
-                  onPick(c);
-                  setOpen(false);
-                }}
-              >
-                {`${i + 1}. ${c.title}`}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="epub-chapter-menu"
+            role="listbox"
+            aria-label={isEn ? 'Chapter' : '章'}
+            style={menuStyle}
+          >
+            {chapters.map((c, i) => {
+              const selected = i === chapterIndex;
+              return (
+                <button
+                  key={c.start}
+                  ref={selected ? activeOptRef : undefined}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  className={`epub-chapter-option ${selected ? 'active' : ''}`}
+                  onClick={() => {
+                    onPick(c);
+                    setOpen(false);
+                  }}
+                >
+                  {`${i + 1}. ${c.title}`}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
