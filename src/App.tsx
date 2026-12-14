@@ -9,11 +9,17 @@ import { Header, SENTENCE_CATEGORIES } from './components/Header';
 import { TypingStage } from './components/TypingStage';
 import { AppFooter } from './components/AppFooter';
 
-const ResultsScreen = lazy(() => import('./components/ResultsScreen').then((m) => ({ default: m.ResultsScreen })));
-const CustomTextModal = lazy(() => import('./components/CustomTextModal').then((m) => ({ default: m.CustomTextModal })));
-const HistoryModal = lazy(() => import('./components/HistoryModal').then((m) => ({ default: m.HistoryModal })));
-const InfoModal = lazy(() => import('./components/InfoModal').then((m) => ({ default: m.InfoModal })));
-const ChangelogModal = lazy(() => import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal })));
+const loadResultsScreen = () => import('./components/ResultsScreen').then((m) => ({ default: m.ResultsScreen }));
+const loadCustomTextModal = () => import('./components/CustomTextModal').then((m) => ({ default: m.CustomTextModal }));
+const loadHistoryModal = () => import('./components/HistoryModal').then((m) => ({ default: m.HistoryModal }));
+const loadInfoModal = () => import('./components/InfoModal').then((m) => ({ default: m.InfoModal }));
+const loadChangelogModal = () => import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }));
+
+const ResultsScreen = lazy(loadResultsScreen);
+const CustomTextModal = lazy(loadCustomTextModal);
+const HistoryModal = lazy(loadHistoryModal);
+const InfoModal = lazy(loadInfoModal);
+const ChangelogModal = lazy(loadChangelogModal);
 import {
   clearHistory,
   loadHistory,
@@ -255,6 +261,24 @@ export default function App() {
     if (imeWarning) setImeWarning(false);
     run.typeKana(code, shiftKey, rawKey);
   };
+
+  //warm lazy modal chunks once idle so first-click opens feel instant without slowing initial paint
+  useEffect(() => {
+    if (import.meta.env.MODE === 'test') return;
+    const warm = () => {
+      void loadCustomTextModal();
+      void loadHistoryModal();
+      void loadInfoModal();
+      void loadChangelogModal();
+      void loadResultsScreen();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warm, { timeout: 1500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(warm, 600);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const closeModals = () => {
     setShowCustomModal(false);
