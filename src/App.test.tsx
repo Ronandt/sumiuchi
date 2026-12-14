@@ -302,3 +302,67 @@ describe('App flows', () => {
     expect(localStorage.getItem('sumiuchi_book_position_v1')).toBe('3');
   });
 });
+
+describe('Modal first-click & blur-sync invariants', () => {
+  const modalTriggers: Array<{ name: string; getTrigger: () => HTMLElement }> = [
+    { name: 'Profile', getTrigger: () => screen.getByRole('button', { name: /Profile/ }) },
+    { name: 'Guide', getTrigger: () => screen.getByRole('button', { name: /guide/i }) },
+    { name: 'Custom', getTrigger: () => screen.getByRole('button', { name: /Edit|Custom/ }) },
+    { name: 'Changelog', getTrigger: () => screen.getByRole('button', { name: /Changelog/ }) },
+  ];
+
+  //regression guard: modals must mount synchronously on the very first click in the same
+  //commit as .app-shell.is-modal-open (no React.lazy Suspense gap, no useEffect mount delay)
+  it.each(modalTriggers)('$name dialog opens synchronously on first click in lockstep with background blur', ({ getTrigger }) => {
+    seed({ text: 'ねこがすき' });
+    render(<App />);
+    const shell = document.querySelector('.app-shell')!;
+    expect(shell.classList.contains('is-modal-open')).toBe(false);
+    expect(document.querySelector('.modal-card')).toBeNull();
+
+    //no await / waitFor / findBy: must be present immediately after the click commit
+    fireEvent.click(getTrigger());
+
+    expect(shell.classList.contains('is-modal-open')).toBe(true);
+    expect(document.querySelector('.modal-backdrop')).not.toBeNull();
+    expect(document.querySelector('.modal-backdrop .modal-card')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    //closing immediately drops the blur class so background never stays blurred after dismiss
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(shell.classList.contains('is-modal-open')).toBe(false);
+  });
+
+  it('property: across arbitrary open/close sequences, is-modal-open is never active without a mounted modal-card', () => {
+    seed({ text: 'ねこがすき' });
+    render(<App />);
+    const shell = document.querySelector('.app-shell')!;
+
+    //deterministic pseudo-random walk over all 4 modals (including immediate reopens)
+    let state = 1337;
+    const nextInt = (max: number) => {
+      state = (state * 1103515245 + 12345) & 0x7fffffff;
+      return state % max;
+    };
+
+    for (let step = 0; step < 24; step++) {
+      const target = modalTriggers[nextInt(modalTriggers.length)];
+      fireEvent.click(target.getTrigger());
+
+      //blur and dialog card must always appear in the same commit
+      expect(shell.classList.contains('is-modal-open')).toBe(true);
+      const activeBackdrop = document.querySelector('.modal-backdrop:not(.is-closing)');
+      expect(activeBackdrop?.querySelector('.modal-card')).not.toBeNull();
+
+      //close via Escape or the active modal's close button
+      if (step % 2 === 0) {
+        fireEvent.keyDown(document, { key: 'Escape' });
+      } else {
+        const closeBtn = activeBackdrop?.querySelector<HTMLButtonElement>('.modal-close, [aria-label="Close"]');
+        if (closeBtn) fireEvent.click(closeBtn);
+        else fireEvent.keyDown(document, { key: 'Escape' });
+      }
+      expect(shell.classList.contains('is-modal-open')).toBe(false);
+    }
+  });
+});

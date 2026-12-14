@@ -200,16 +200,14 @@ export function SpeedTrendChart({ history, language }: SpeedTrendChartProps) {
           );
         })}
 
-        {coords.map((c, i) => (
-          <circle
-            key={`${c.point.run.id}-${i}`}
-            cx={c.x}
-            cy={c.rawY}
-            r={dotRadius}
-            fill="var(--text-muted)"
-            fillOpacity={dotOpacity}
-          />
-        ))}
+        <path
+          d={coords.map((c) => `M${c.x.toFixed(1)},${c.rawY.toFixed(1)}h0`).join('')}
+          fill="none"
+          stroke="var(--text-muted)"
+          strokeOpacity={dotOpacity}
+          strokeWidth={dotRadius * 2}
+          strokeLinecap="round"
+        />
 
         <polyline
           fill="none"

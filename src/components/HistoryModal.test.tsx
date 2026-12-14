@@ -53,4 +53,35 @@ describe('HistoryModal history tab', () => {
     expect(rows()).toBe(120);
     expect(document.querySelector('[data-history-more]')).toBeNull();
   });
+
+  it('keeps SpeedTrendChart SVG node count O(1) even with 500 runs', () => {
+    const manyRuns: RunResult[] = Array.from({ length: 500 }, (_, i) => ({
+      ...runs[0],
+      id: `m${i}`,
+      timestamp: 1_700_000_000_000 - i * 60_000,
+      kpm: 180 + (i % 90),
+    }));
+    render(
+      <HistoryModal
+        history={manyRuns}
+        bests={{}}
+        profileStats={EMPTY_PROFILE}
+        googleUser={null}
+        syncBusy={false}
+        syncPaused={false}
+        syncError={null}
+        language="en"
+        onGoogleSync={vi.fn()}
+        onGoogleSignOut={vi.fn()}
+        onRetrySentences={vi.fn()}
+        onClearHistory={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    const chartSvg = document.querySelector('.profile-trend-svg');
+    expect(chartSvg).not.toBeNull();
+    //dots must be batched into a single <path>, not 500 individual <circle> elements
+    expect(chartSvg!.querySelectorAll('circle').length).toBeLessThanOrEqual(4);
+    expect(chartSvg!.querySelectorAll('path').length).toBeGreaterThanOrEqual(1);
+  });
 });

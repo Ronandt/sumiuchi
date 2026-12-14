@@ -3044,7 +3044,7 @@ button:focus-visible {
 
 /*blur the static page behind open modals once via a direct class (no root :has() invalidation)*/
 .app-shell.is-modal-open > :not(.modal-backdrop) {
-  filter: blur(3px);
+  filter: blur(6px);
 }
 
 .modal-backdrop {
@@ -3055,7 +3055,7 @@ button:focus-visible {
   place-items: center;
   padding: 20px;
   z-index: 100;
-  animation: backdropFadeIn 0.12s ease-out;
+  animation: backdropFadeIn 0.16s ease-out;
 }
 
 [data-theme='light'] .modal-backdrop {
@@ -3080,13 +3080,13 @@ button:focus-visible {
   border-radius: 14px;
   padding: 0;
   box-shadow:
-    0 16px 36px rgba(0, 0, 0, 0.5),
-    0 4px 12px rgba(0, 0, 0, 0.28),
+    0 28px 72px rgba(0, 0, 0, 0.62),
+    0 4px 16px rgba(0, 0, 0, 0.32),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
   transform: translateZ(0);
-  animation: modalCardIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: modalCardIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [data-theme='light'] .modal-card {

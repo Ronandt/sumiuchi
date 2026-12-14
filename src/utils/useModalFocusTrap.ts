@@ -11,8 +11,10 @@ export function useModalFocusTrap(
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const restoreTo = opener?.matches(':focus-visible') ? opener : null;
-    const initial = initialFocusRef?.current ?? cardRef.current;
-    initial?.focus({ preventScroll: true });
+    if (!cardRef.current?.contains(document.activeElement)) {
+      const initial = initialFocusRef?.current ?? cardRef.current;
+      initial?.focus({ preventScroll: true });
+    }
 
     return () => {
       if (restoreTo && document.contains(restoreTo)) {

@@ -14,13 +14,11 @@ function prefersReducedMotion(): boolean {
 //mount for awhile for animation
 export function useExitTransition(open: boolean, durationMs = EXIT_TRANSITION_MS) {
   const [mounted, setMounted] = useState(open);
+  //sync during render when opening so the host doesn't double-render via useEffect
+  if (open && !mounted) setMounted(true);
 
   useEffect(() => {
-    if (open) {
-      setMounted(true);
-      return;
-    }
-    if (!mounted) return;
+    if (open || !mounted) return;
     if (prefersReducedMotion()) {
       setMounted(false);
       return;

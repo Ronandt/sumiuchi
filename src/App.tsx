@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useExitTransition } from './utils/useExitTransition';
 import type { EpubImportOptions, EpubImportResult } from './utils/epubImporter';
 import type { CategoryId, RunResult, SentenceItem, SessionMode, UserSettings } from './types';
@@ -8,18 +8,11 @@ import { loadSentencesForCategory } from './utils/packLoader';
 import { Header, SENTENCE_CATEGORIES } from './components/Header';
 import { TypingStage } from './components/TypingStage';
 import { AppFooter } from './components/AppFooter';
-
-const loadResultsScreen = () => import('./components/ResultsScreen').then((m) => ({ default: m.ResultsScreen }));
-const loadCustomTextModal = () => import('./components/CustomTextModal').then((m) => ({ default: m.CustomTextModal }));
-const loadHistoryModal = () => import('./components/HistoryModal').then((m) => ({ default: m.HistoryModal }));
-const loadInfoModal = () => import('./components/InfoModal').then((m) => ({ default: m.InfoModal }));
-const loadChangelogModal = () => import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }));
-
-const ResultsScreen = lazy(loadResultsScreen);
-const CustomTextModal = lazy(loadCustomTextModal);
-const HistoryModal = lazy(loadHistoryModal);
-const InfoModal = lazy(loadInfoModal);
-const ChangelogModal = lazy(loadChangelogModal);
+import { ResultsScreen } from './components/ResultsScreen';
+import { CustomTextModal } from './components/CustomTextModal';
+import { HistoryModal } from './components/HistoryModal';
+import { InfoModal } from './components/InfoModal';
+import { ChangelogModal } from './components/ChangelogModal';
 import {
   clearHistory,
   loadHistory,
@@ -262,24 +255,6 @@ export default function App() {
     run.typeKana(code, shiftKey, rawKey);
   };
 
-  //warm lazy modal chunks once idle so first-click opens feel instant without slowing initial paint
-  useEffect(() => {
-    if (import.meta.env.MODE === 'test') return;
-    const warm = () => {
-      void loadCustomTextModal();
-      void loadHistoryModal();
-      void loadInfoModal();
-      void loadChangelogModal();
-      void loadResultsScreen();
-    };
-    if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(warm, { timeout: 300 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const id = window.setTimeout(warm, 150);
-    return () => window.clearTimeout(id);
-  }, []);
-
   const closeModals = () => {
     setShowCustomModal(false);
     setShowHistoryModal(false);
@@ -486,19 +461,17 @@ export default function App() {
 
       <main className="app-main">
         {runResult ? (
-          <Suspense fallback={null}>
-            <ResultsScreen
-              result={runResult}
-              isNewBest={isNewBest}
-              source={run.lastSentenceSource}
-              history={history}
-              language={settings.language}
-              onRestart={() => resetSession()}
-              onRetry={run.retry}
-              onRetrySentences={handleRetrySentences}
-              onClearHistory={handleClearHistory}
-            />
-          </Suspense>
+          <ResultsScreen
+            result={runResult}
+            isNewBest={isNewBest}
+            source={run.lastSentenceSource}
+            history={history}
+            language={settings.language}
+            onRestart={() => resetSession()}
+            onRetry={run.retry}
+            onRetrySentences={handleRetrySentences}
+            onClearHistory={handleClearHistory}
+          />
         ) : isHydratingBook ? (
           <section className="typing-stage" aria-busy="true">
             <div className="stage-card">
@@ -548,65 +521,63 @@ export default function App() {
 
       <AppFooter settings={settings} onOpenChangelog={openOverlay(setShowChangelogModal)} />
 
-      <Suspense fallback={null}>
-        {customModal.mounted && (
-          <CustomTextModal
-            closing={customModal.closing}
-            initialText={custom.rawText}
-            initialTab={custom.hasActiveBook ? 'epub' : 'text'}
-            savedBook={custom.savedBookInfo}
-            savedBooks={custom.savedBooks}
-            language={settings.language}
-            mixCustomIntoAll={settings.mixCustomIntoAll}
-            onToggleMixCustom={(enabled) => handleUpdateSettings({ mixCustomIntoAll: enabled })}
-            onApply={handleApplyCustomText}
-            onApplyBook={handleApplyBook}
-            onSaveBook={custom.saveBookToShelf}
-            onUpdateBookDraw={custom.updateBookDraw}
-            onContinueBook={handleContinueBook}
-            getBookSentence={custom.getBookSentence}
-            onDeleteBook={handleDeleteBook}
-            onClose={() => setShowCustomModal(false)}
-          />
-        )}
+      {customModal.mounted && (
+        <CustomTextModal
+          closing={customModal.closing}
+          initialText={custom.rawText}
+          initialTab={custom.hasActiveBook ? 'epub' : 'text'}
+          savedBook={custom.savedBookInfo}
+          savedBooks={custom.savedBooks}
+          language={settings.language}
+          mixCustomIntoAll={settings.mixCustomIntoAll}
+          onToggleMixCustom={(enabled) => handleUpdateSettings({ mixCustomIntoAll: enabled })}
+          onApply={handleApplyCustomText}
+          onApplyBook={handleApplyBook}
+          onSaveBook={custom.saveBookToShelf}
+          onUpdateBookDraw={custom.updateBookDraw}
+          onContinueBook={handleContinueBook}
+          getBookSentence={custom.getBookSentence}
+          onDeleteBook={handleDeleteBook}
+          onClose={() => setShowCustomModal(false)}
+        />
+      )}
 
-        {historyModal.mounted && (
-          <HistoryModal
-            closing={historyModal.closing}
-            history={history}
-            bests={bests}
-            profileStats={profile.profileStats}
-            googleUser={profile.googleUser}
-            syncBusy={profile.syncBusy}
-            syncPaused={profile.syncPaused}
-            syncError={profile.syncError}
-            language={settings.language}
-            onGoogleSync={profile.handleGoogleSync}
-            onGoogleSignOut={profile.handleGoogleSignOut}
-            onRetrySentences={handleRetrySentences}
-            onClearHistory={handleClearHistory}
-            onClose={() => setShowHistoryModal(false)}
-          />
-        )}
+      {historyModal.mounted && (
+        <HistoryModal
+          closing={historyModal.closing}
+          history={history}
+          bests={bests}
+          profileStats={profile.profileStats}
+          googleUser={profile.googleUser}
+          syncBusy={profile.syncBusy}
+          syncPaused={profile.syncPaused}
+          syncError={profile.syncError}
+          language={settings.language}
+          onGoogleSync={profile.handleGoogleSync}
+          onGoogleSignOut={profile.handleGoogleSignOut}
+          onRetrySentences={handleRetrySentences}
+          onClearHistory={handleClearHistory}
+          onClose={() => setShowHistoryModal(false)}
+        />
+      )}
 
-        {infoModal.mounted && (
-          <InfoModal
-            closing={infoModal.closing}
-            language={settings.language}
-            focusMode={settings.focusMode}
-            onToggleFocusMode={() => handleUpdateSettings({ focusMode: !settings.focusMode })}
-            onClose={() => setShowInfoModal(false)}
-          />
-        )}
+      {infoModal.mounted && (
+        <InfoModal
+          closing={infoModal.closing}
+          language={settings.language}
+          focusMode={settings.focusMode}
+          onToggleFocusMode={() => handleUpdateSettings({ focusMode: !settings.focusMode })}
+          onClose={() => setShowInfoModal(false)}
+        />
+      )}
 
-        {changelogModal.mounted && (
-          <ChangelogModal
-            closing={changelogModal.closing}
-            language={settings.language}
-            onClose={() => setShowChangelogModal(false)}
-          />
-        )}
-      </Suspense>
+      {changelogModal.mounted && (
+        <ChangelogModal
+          closing={changelogModal.closing}
+          language={settings.language}
+          onClose={() => setShowChangelogModal(false)}
+        />
+      )}
     </div>
   );
 }
