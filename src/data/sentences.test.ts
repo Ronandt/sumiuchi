@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SentenceItem } from '../types';
-import { SENTENCES, getCategoryLevelRange } from './sentences';
+import { SENTENCES, getCategoryLevelRange, getSentencesByCategory } from './sentences';
 import { usesOnlyBeginnerKanji } from './beginnerKanji';
 import { createEngineState, processKeystroke } from '../engine/typingEngine';
 import { alignTextToKana } from '../engine/textAlignment';
@@ -49,6 +49,13 @@ describe('beginner sentences', () => {
           .join('') !== s.text
     );
     expect(misaligned.map((s) => s.text)).toEqual([]);
+  });
+
+  it('Mixed (all) excludes Passages (long)', () => {
+    const mixed = getSentencesByCategory('all');
+    expect(mixed.length).toBeGreaterThan(0);
+    expect(mixed.some((s) => s.category === 'long')).toBe(false);
+    expect(getSentencesByCategory('long').length).toBeGreaterThan(0);
   });
 });
 

@@ -266,7 +266,7 @@ const JA_COPY: UiCopy = {
     custom: 'カスタム',
   },
   categoryDescriptions: {
-    all: 'すべてのカテゴリー・難易度からランダムに出題',
+    all: '長文を除くすべての文章カテゴリー・難易度からランダムに出題',
     beginner: 'かなと小学1–2年の漢字だけで書かれた、短くやさしい文（難易度 0）',
     everyday: '自然でリズムの良い日常・会話フルセンテンス（難易度 1–2）',
     popular: '歴史・ビジネス・実用書からエンタメ小説まで、一般向けの読みやすい文章（難易度 2–3）',
@@ -541,7 +541,7 @@ const EN_COPY: UiCopy = {
     custom: 'Custom',
   },
   categoryDescriptions: {
-    all: 'Random mix across every category and difficulty level',
+    all: 'Random mix across all sentence categories and difficulty levels (excluding Passages)',
     beginner: 'Short, simple sentences using only kana and grade 1–2 kanji (Lv.0)',
     everyday: 'Natural everyday and conversational sentences (Lv.1–2)',
     popular: 'General-audience prose from history, business and how-to books to genre fiction (Lv.2–3)',

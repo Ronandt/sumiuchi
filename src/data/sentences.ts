@@ -3051,7 +3051,7 @@ export function getSentencesByCategory(
     return generateWordAssortments(40, 9);
   }
   if (category === 'all') {
-    return SENTENCES;
+    return SENTENCES.filter((sentence) => sentence.category !== 'long');
   }
   return SENTENCES.filter((sentence) => sentence.category === category);
 }
@@ -3063,7 +3063,9 @@ export function getCategoryLevelRange(category: CategoryId): [number, number] {
   const cached = categoryRangeCache.get(category);
   if (cached) return cached;
   const pool =
-    category === 'all' ? SENTENCES : SENTENCES.filter((s) => s.category === category);
+    category === 'all'
+      ? SENTENCES.filter((s) => s.category !== 'long')
+      : SENTENCES.filter((s) => s.category === category);
   const levels = pool.map((s) => s.difficulty);
   const range: [number, number] =
     levels.length > 0 ? [Math.min(...levels), Math.max(...levels)] : [1, 6];

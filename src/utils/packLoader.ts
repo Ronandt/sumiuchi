@@ -24,6 +24,9 @@ export const PACK_CATEGORIES: PackCategory[] = [
   'esoteric',
 ];
 
+//mixed excludes multi-sentence passages (long)
+const MIXED_PACK_CATEGORIES: PackCategory[] = PACK_CATEGORIES.filter((c) => c !== 'long');
+
 let manifestCache: PackManifest | null = null;
 let manifestPromise: Promise<PackManifest | null> | null = null;
 
@@ -106,7 +109,7 @@ export function getCachedSentencesForCategory(
 
   if (category === 'all') {
     const allCached: SentenceItem[] = [];
-    for (const cat of PACK_CATEGORIES) {
+    for (const cat of MIXED_PACK_CATEGORIES) {
       const cached = packCache.get(cat);
       if (cached) allCached.push(...cached);
     }
@@ -125,7 +128,7 @@ export async function loadSentencesForCategory(
   if (isBuiltInOnly(category)) return builtIn;
 
   if (category === 'all') {
-    const packs = await Promise.all(PACK_CATEGORIES.map((cat) => loadCategoryPack(cat)));
+    const packs = await Promise.all(MIXED_PACK_CATEGORIES.map((cat) => loadCategoryPack(cat)));
     return mergeUnique(builtIn, packs.flat());
   }
 
