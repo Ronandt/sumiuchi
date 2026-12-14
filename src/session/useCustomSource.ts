@@ -251,6 +251,32 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     [supersedeLoad, setBooks]
   );
 
+  //saves a parsed book onto the shelf without interrupting the active typing run
+  const saveBookToShelf = useCallback(
+    (result: EpubImportResult, options: EpubImportOptions, startAt = 0, existingId?: string): SavedBook => {
+      const created = createBook(
+        result.title,
+        result.sentences,
+        options.order,
+        options.maxSentences,
+        result.chapters,
+        startAt
+      );
+      const book = existingId ? { ...created, id: existingId } : created;
+      const id = bookIdOf(book);
+      failedBodyIdsRef.current.delete(id);
+      void saveBook(book, { writePosition: false });
+      const nextShelf = [
+        bookMetaOf(book),
+        ...shelfRef.current.filter((m) => m.title !== book.title && m.id !== id),
+      ].slice(0, MAX_SAVED_BOOKS);
+      setBooks(activeBookRef.current, savedBookRef.current ?? book, nextShelf);
+      previewRef.current = book;
+      return book;
+    },
+    [setBooks]
+  );
+
   const applyBook = useCallback(
     (result: EpubImportResult, options: EpubImportOptions, startAt = 0): SavedBook => {
       const book = createBook(
@@ -419,6 +445,7 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     recordProgress,
     applyText,
     applyBook,
+    saveBookToShelf,
     continueBook,
     removeBook,
     setBookOrder,

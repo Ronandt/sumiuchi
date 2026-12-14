@@ -537,6 +537,7 @@ export default function App() {
             onToggleMixCustom={(enabled) => handleUpdateSettings({ mixCustomIntoAll: enabled })}
             onApply={handleApplyCustomText}
             onApplyBook={handleApplyBook}
+            onSaveBook={custom.saveBookToShelf}
             onContinueBook={handleContinueBook}
             getBookSentence={custom.getBookSentence}
             onDeleteBook={handleDeleteBook}

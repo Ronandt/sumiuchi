@@ -8,6 +8,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: '2026-12-14',
+    items: {
+      en: [
+        'Redesigned the EPUB dialog: saved and newly uploaded books share one unified layout, drop an .epub anywhere to add it, and books auto-save to your shelf as soon as they finish loading.',
+      ],
+      ja: [
+        'EPUBダイアログを刷新：保存済み・新規読み込みを同じレイアウトに統一し、どこにドロップしても追加でき、読み込み完了と同時に本棚へ自動保存されるように。',
+      ],
+    },
+  },
+  {
     date: '2026-12-13',
     items: {
       en: [

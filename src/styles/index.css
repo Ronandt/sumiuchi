@@ -590,38 +590,71 @@ button:focus-visible {
   font-weight: 600;
 }
 
-/*saved epub book (plain ruled section, not a card)*/
+/*saved & draft epub book (plain ruled section, not a card)*/
 .epub-continue {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 12px;
-  padding: 2px 0 14px;
-  border-bottom: 1px solid var(--border);
+  gap: 14px;
+  padding: 0;
 }
 
 .epub-continue-main {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.epub-book-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.epub-book-title-wrap {
+  display: flex;
+  align-items: baseline;
   gap: 8px;
   min-width: 0;
 }
 
-/*the progress bar already divides title from settings; shuffled books have none, so draw a line then*/
-.epub-continue-main:not(:has(.epub-progress)) + .epub-continue-settings {
-  border-top: 1px solid var(--border);
+.epub-new-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 500;
 }
 
-/*the next block draws its own divider, so the last row skips its own*/
-.epub-param-row:not(:has(~ .epub-param-row)) {
-  border-bottom: none;
+.epub-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
 }
 
 .epub-continue .epub-filename {
   font-family: var(--font-sans);
-  font-size: 0.92rem;
+  font-size: 0.94rem;
   font-weight: 600;
+  line-height: 1.4;
+  text-wrap: pretty;
   word-break: normal;
+  min-width: 0;
+}
+
+.epub-position-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
 }
 
 .epub-continue .panel-subtitle {
@@ -638,14 +671,14 @@ button:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--border);
 }
 
-/*right after the epub rows, drop .modal-body's gap so the divider keeps the rows' 8px rhythm*/
-.modal-body:has(.epub-panel > .epub-params:last-child) .custom-mix-row {
+/*keep the divider above Include in practice flush with the epub settings rows*/
+.modal-body:has(.epub-continue) .custom-mix-row {
   margin-top: -20px;
-  padding-top: 8px;
+  padding-top: 14px;
 }
 
 .custom-mix-copy {
@@ -682,7 +715,7 @@ button:focus-visible {
 
 .epub-progress {
   height: 3px;
-  margin-top: 4px;
+  margin: 2px 0;
   border-radius: 2px;
   background: var(--border-strong);
   overflow: hidden;
@@ -698,12 +731,11 @@ button:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 2px;
 }
 
 .epub-start-input {
-  width: 64px;
-  height: 22px;
+  width: 60px;
+  height: 26px;
 }
 
 /*3px bar, so pad the click target without changing how it looks*/
@@ -731,17 +763,16 @@ button:focus-visible {
 .epub-chapter-line {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 8px;
   min-width: 0;
 }
 
 .epub-chapter-select {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: min(100%, 320px);
-  height: 24px;
-  padding: 0 6px;
+  max-width: min(100%, 240px);
+  height: 26px;
+  padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
@@ -770,7 +801,7 @@ button:focus-visible {
 }
 
 .epub-start-preview {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: 0.8rem;
   color: var(--text-muted);
   white-space: nowrap;
@@ -3373,16 +3404,33 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
 }
 
 .epub-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
+.epub-drop-overlay {
+  position: absolute;
+  inset: -4px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1.5px dashed var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 500;
+  pointer-events: none;
+}
+
 .epub-shelf {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  padding-bottom: 10px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -3391,9 +3439,9 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
   align-items: baseline;
   gap: 6px;
   max-width: 100%;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-radius: 6px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   font-size: 0.76rem;
   color: var(--text-muted);
   transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
@@ -3401,6 +3449,7 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
 
 .epub-shelf-item:hover {
   color: var(--text-primary);
+  border-color: var(--border-strong);
 }
 
 .epub-shelf-item.active {
@@ -3408,6 +3457,73 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.epub-shelf-add {
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.epub-shelf-add.active {
+  border-style: solid;
+}
+
+.epub-import-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.epub-shelf-note {
+  margin: 0;
+  text-align: center;
+}
+
+.epub-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.epub-filter-disclosure {
+  border-top: 1px solid var(--border);
+}
+
+.epub-filter-toggle {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  text-align: left;
+  transition: color 0.14s ease;
+}
+
+.epub-filter-toggle:hover {
+  color: var(--text-primary);
+}
+
+.epub-filter-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.14s ease;
+}
+
+.epub-filter-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.epub-filter-toggle:hover .epub-filter-chevron {
+  color: var(--text-primary);
+}
+
+.epub-filter-body {
+  border-top: 1px solid var(--border);
 }
 
 .epub-shelf-title {
@@ -3492,10 +3608,16 @@ html[data-theme='light']::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 42px;
-  padding: 8px 0;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 44px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--border);
+}
+
+/*when Extraction filters follows Per session, keep the divider between them*/
+.epub-params > .epub-param-row:last-of-type:has(+ .epub-filter-disclosure) {
+  border-bottom: none;
 }
 
 /*one control height for segments and number inputs so rows line up*/
