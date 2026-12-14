@@ -538,6 +538,7 @@ export default function App() {
             onApply={handleApplyCustomText}
             onApplyBook={handleApplyBook}
             onSaveBook={custom.saveBookToShelf}
+            onUpdateBookDraw={custom.updateBookDraw}
             onContinueBook={handleContinueBook}
             getBookSentence={custom.getBookSentence}
             onDeleteBook={handleDeleteBook}

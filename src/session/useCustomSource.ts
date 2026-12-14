@@ -376,6 +376,36 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     [supersedeLoad, setBooks, rebuildReadings, bodyFor]
   );
 
+  //persists order / perSession changes immediately for any shelf book without interrupting the active run
+  const updateBookDraw = useCallback(
+    (bookId: string, draw: { order: BookOrder; perSession: number }) => {
+      const meta = shelfRef.current.find((m) => m.id === bookId);
+      if (!meta || (meta.order === draw.order && meta.perSession === draw.perSession)) return;
+      const nextShelf = shelfRef.current.map((m) =>
+        m.id === bookId ? { ...m, order: draw.order, perSession: draw.perSession } : m
+      );
+      const active = activeBookRef.current;
+      const nextActive =
+        active && bookIdOf(active) === bookId ? { ...active, order: draw.order, perSession: draw.perSession } : active;
+      const saved = savedBookRef.current;
+      const nextSaved =
+        saved && saved.id === bookId ? { ...saved, order: draw.order, perSession: draw.perSession } : saved;
+      if (previewRef.current && bookIdOf(previewRef.current) === bookId) {
+        previewRef.current = { ...previewRef.current, order: draw.order, perSession: draw.perSession };
+      }
+      setBooks(nextActive, nextSaved, nextShelf);
+      const cached = bodyFor(bookId);
+      if (cached) {
+        void updateBookSettings({ ...cached, order: meta.order, perSession: meta.perSession }, draw.order, draw.perSession);
+      } else {
+        void loadBookById(bookId).then((loaded) => {
+          if (loaded) void updateBookSettings(loaded, draw.order, draw.perSession);
+        });
+      }
+    },
+    [setBooks, bodyFor]
+  );
+
   const setBookOrder = useCallback(
     (order: BookOrder) => {
       if (hydratingRef.current) {
@@ -446,6 +476,7 @@ export function useCustomSource(onReady: (ready: SourceReady) => void) {
     applyText,
     applyBook,
     saveBookToShelf,
+    updateBookDraw,
     continueBook,
     removeBook,
     setBookOrder,

@@ -8,7 +8,7 @@ export function CustomTextPanel({
 }: Readonly<{ draft: ReturnType<typeof useCustomTextDraft>; isEn: boolean; t: UiCopy }>) {
   const { preview, needsReadings } = draft;
   return (
-    <>
+    <div className="custom-text-panel">
       <p className="custom-text-hint">
         {isEn
           ? 'Paste any Japanese text (readings are generated automatically), TSV (word\treading), or 漢字[かんじ] overrides.'
@@ -45,6 +45,6 @@ export function CustomTextPanel({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

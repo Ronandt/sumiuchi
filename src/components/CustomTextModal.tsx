@@ -26,6 +26,8 @@ interface CustomTextModalProps {
   onApplyBook: (result: EpubImportResult, options: EpubImportOptions, startAt?: number) => void;
   //auto-saves a newly parsed book to the shelf without starting a run (skipped when shelf is full)
   onSaveBook?: (result: EpubImportResult, options: EpubImportOptions, startAt?: number, existingId?: string) => { id?: string };
+  //persists order / perSession immediately when toggled on a saved shelf book
+  onUpdateBookDraw?: (bookId: string, draw: { order: 'sequential' | 'shuffled'; perSession: number }) => void;
   //startAt: 0-based sentence to resume from, or null to keep the saved bookmark
   onContinueBook: (
     startAt: number | null,
@@ -54,6 +56,7 @@ export function CustomTextModal({
   onApply,
   onApplyBook,
   onSaveBook,
+  onUpdateBookDraw,
   onContinueBook,
   getBookSentence,
   onDeleteBook,
@@ -184,11 +187,20 @@ export function CustomTextModal({
   const continuing = Boolean(activeSavedBook) && !epub.file && !addingBook;
   const showingNewBook = Boolean(epub.file) && Boolean(epub.result);
   const drawSettings = { order: epubOptions.order, perSession: epubOptions.maxSentences };
+  const updateDrawOptions: typeof setEpubOptions = (updater) => {
+    const next = typeof updater === 'function' ? updater(epubOptions) : updater;
+    setEpubOptions(next);
+    const targetId = continuing ? activeSavedBook?.id : autoSavedId;
+    if (targetId && (next.order !== epubOptions.order || next.maxSentences !== epubOptions.maxSentences)) {
+      onUpdateBookDraw?.(targetId, { order: next.order, perSession: next.maxSentences });
+    }
+  };
+
   const drawControls = (
     <EpubDrawControls
       key={continuing ? (activeSavedBook?.id ?? 'saved') : 'import'}
       options={epubOptions}
-      setOptions={setEpubOptions}
+      setOptions={updateDrawOptions}
       isEn={isEn}
     />
   );

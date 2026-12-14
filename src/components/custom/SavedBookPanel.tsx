@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { BookOrder } from '../../session/useCustomSource';
 import type { BookChapter } from '../../types';
 import { toAsciiDigits } from './EpubControls';
@@ -27,6 +27,104 @@ export interface BookPositionPickerProps {
   isEn: boolean;
 }
 
+//custom monochrome chapter dropdown so it gets the app's thin scrollbar instead of OS native <select>
+function ChapterSelect({
+  chapters,
+  chapterIndex,
+  onPick,
+  isEn,
+}: Readonly<{
+  chapters: BookChapter[];
+  chapterIndex: number;
+  onPick: (chapter: BookChapter) => void;
+  isEn: boolean;
+}>) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const activeOptRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    activeOptRef.current?.scrollIntoView?.({ block: 'nearest' });
+    const onPointerDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
+  const currentLabel =
+    chapterIndex === -1
+      ? isEn
+        ? 'Before chapter 1'
+        : '本文の前'
+      : `${chapterIndex + 1}. ${chapters[chapterIndex].title}`;
+
+  return (
+    <div className="epub-chapter-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        role="combobox"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-label={isEn ? 'Chapter' : '章'}
+        className={`epub-chapter-select ${open ? 'is-open' : ''}`}
+        onClick={() => setOpen((v) => !v)}
+        data-epub-chapter-select="true"
+      >
+        <span className="epub-chapter-select-label">{currentLabel}</span>
+        <svg
+          className={`epub-filter-chevron ${open ? 'is-open' : ''}`}
+          width="11"
+          height="11"
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 4.5L6 7.5L9 4.5" />
+        </svg>
+      </button>
+      {open && (
+        <div className="epub-chapter-menu" role="listbox" aria-label={isEn ? 'Chapter' : '章'}>
+          {chapters.map((c, i) => {
+            const selected = i === chapterIndex;
+            return (
+              <button
+                key={c.start}
+                ref={selected ? activeOptRef : undefined}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                className={`epub-chapter-option ${selected ? 'active' : ''}`}
+                onClick={() => {
+                  onPick(c);
+                  setOpen(false);
+                }}
+              >
+                {`${i + 1}. ${c.title}`}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 //sentence input + chapter jump + seekable progress bar (shared by saved books and new EPUB imports)
 export function BookPositionPicker({
   total,
@@ -46,31 +144,6 @@ export function BookPositionPicker({
   return (
     <>
       <div className="epub-position-row">
-        {chapters.length > 1 && (
-          <label className="panel-subtitle epub-chapter-line">
-            {isEn ? 'Chapter' : '章'}
-            <select
-              className="epub-chapter-select"
-              value={chapterIndex}
-              onChange={(e) => {
-                const picked = chapters[Number(e.target.value)];
-                if (picked) onStartInputChange(String(picked.start + 1));
-              }}
-              data-epub-chapter-select="true"
-            >
-              {chapterIndex === -1 && (
-                <option value={-1} disabled>
-                  {isEn ? 'Before chapter 1' : '本文の前'}
-                </option>
-              )}
-              {chapters.map((c, i) => (
-                <option key={c.start} value={i}>
-                  {`${i + 1}. ${c.title}`}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         <span className="panel-subtitle epub-start-line">
           {isEn ? 'Sentence' : ''}
           <input
@@ -84,6 +157,17 @@ export function BookPositionPicker({
           />
           {isEn ? `of ${total} · ${startNote}` : `文目から${startNote}（全${total}文）`}
         </span>
+        {chapters.length > 1 && (
+          <div className="panel-subtitle epub-chapter-line">
+            <span>{isEn ? 'Chapter' : '章'}</span>
+            <ChapterSelect
+              chapters={chapters}
+              chapterIndex={chapterIndex}
+              onPick={(picked) => onStartInputChange(String(picked.start + 1))}
+              isEn={isEn}
+            />
+          </div>
+        )}
       </div>
       <div
         className="epub-progress is-seekable"
