@@ -6,6 +6,7 @@ import {
   getSingleKanaRomaji,
 } from './romajiTable';
 import { alignToActiveKana, wordGapPositions } from './textAlignment';
+import { altRulesFor, hasPotentialAltReading } from './altReadings';
 import { KANA_DAKUTEN_DECOMPOSE, mapJisKanaCode } from './jisKanaTable';
 
 const SOKUON_EXPLICIT_ROMAJI = ['xtu', 'ltu', 'xtsu', 'ltsu'] as const;
@@ -457,61 +458,6 @@ export function createEngineState(
   };
 }
 
-interface AltReadingRule {
-  surface: string;
-  readings: readonly string[];
-  nextChars?: string;
-}
-
-const ALT_READING_RULES: readonly AltReadingRule[] = [
-  { surface: '良', readings: ['よ', 'い'], nextChars: 'い' },
-  { surface: '私', readings: ['わたし', 'わたくし'] },
-  { surface: '私達', readings: ['わたしたち', 'わたくしたち'] },
-  { surface: '日本', readings: ['にほん', 'にっぽん'] },
-  { surface: '日本人', readings: ['にほんじん', 'にっぽんじん'] },
-  { surface: '明日', readings: ['あした', 'あす'] },
-  { surface: '昨日', readings: ['きのう', 'さくじつ'] },
-  { surface: '行', readings: ['い', 'ゆ'], nextChars: 'くけこかきっ' },
-  { surface: '言', readings: ['い', 'ゆ'], nextChars: 'う' },
-  { surface: '何故', readings: ['なぜ', 'なにゆえ'] },
-  { surface: '何', readings: ['なに', 'なん'], nextChars: 'かも' },
-  { surface: '本当', readings: ['ほんとう', 'ほんと'] },
-  { surface: '身体', readings: ['からだ', 'しんたい'] },
-  { surface: '頬', readings: ['ほお', 'ほほ'] },
-  { surface: '寂', readings: ['さび', 'さみ'], nextChars: 'し' },
-  { surface: '十分', readings: ['じゅっぷん', 'じっぷん'] },
-  { surface: '重複', readings: ['ちょうふく', 'じゅうふく'] },
-  { surface: '依存', readings: ['いぞん', 'いそん'] },
-  { surface: '代替', readings: ['だいたい', 'だいがえ'] },
-  { surface: '白髪', readings: ['しらが', 'はくはつ'] },
-  { surface: '埋', readings: ['う', 'うず'], nextChars: 'も' },
-  { surface: '愛想', readings: ['あいそ', 'あいそう'] },
-  { surface: '昨夜', readings: ['さくや', 'ゆうべ'] },
-  { surface: '歪', readings: ['ゆが', 'ひず'], nextChars: 'むみめまん' },
-  { surface: '燻', readings: ['くすぶ', 'いぶ'], nextChars: 'るりらっ' },
-  { surface: '微笑', readings: ['ほほえ', 'ほおえ'], nextChars: 'むみめまん' },
-  { surface: '余', readings: ['あま', 'あんま'], nextChars: 'り' },
-  { surface: '口腔', readings: ['こうくう', 'こうこう'] },
-  { surface: '口腔内', readings: ['こうくうない', 'こうこうない'] },
-  { surface: '発足', readings: ['ほっそく', 'はっそく'] },
-  { surface: '出生', readings: ['しゅっしょう', 'しゅっせい'] },
-  { surface: '執着', readings: ['しゅうちゃく', 'しゅうじゃく'] },
-  { surface: '愛着', readings: ['あいちゃく', 'あいじゃく'] },
-  { surface: '大分', readings: ['だいぶ', 'だいぶん'] },
-  { surface: '二十歳', readings: ['はたち', 'にじゅっさい', 'にじっさい'] },
-  { surface: '七時', readings: ['しちじ', 'ななじ'] },
-  { surface: '悪口', readings: ['わるくち', 'わるぐち', 'あっこう'] },
-  { surface: '温', readings: ['あたた', 'あった'], nextChars: 'か' },
-  { surface: '暖', readings: ['あたた', 'あった'], nextChars: 'か' },
-];
-
-function hasPotentialAltReading(text: string): boolean {
-  for (const rule of ALT_READING_RULES) {
-    if (text.includes(rule.surface)) return true;
-  }
-  return false;
-}
-
 function getAlternateKanaCandidates(
   sentence: SentenceItem,
   normalizedKana: string,
@@ -546,8 +492,7 @@ function getAlternateKanaCandidates(
     const typedPrefix = normalizedKana.slice(seg.kanaStart, kanaIndex);
     const currentRemaining = currentReading.slice(typedPrefix.length);
 
-    for (const rule of ALT_READING_RULES) {
-      if (rule.surface !== seg.text) continue;
+    for (const rule of altRulesFor(seg.text)) {
       if (!rule.readings.includes(currentReading)) continue;
       if (rule.nextChars && (!nextSurfaceChar || !rule.nextChars.includes(nextSurfaceChar))) continue;
 

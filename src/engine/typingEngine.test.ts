@@ -982,3 +982,23 @@ describe('word-final ん in words mode', () => {
     expect(res.allAccepted).toBe(false);
   });
 });
+
+describe('alternate readings', () => {
+  it.each([
+    ['まきをくべる', '薪をくべる', 'takigiwokuberu'],
+    ['たきぎをおろす', '薪をおろす', 'makiwoorosu'],
+    ['なんともいえない', '何とも言えない', 'nanitomoienai'],
+    ['なんでもない', '何でもない', 'nanidemonai'],
+    ['めをつむる', '目を瞑る', 'mewotuburu'],
+    ['しわがれたこえ', '嗄れた声', 'syagaretakoe'],
+    ['ふるさとにかえる', '故郷に帰る', 'kokyounikaeru'],
+  ])('%s (%s) also takes %s', (kana, text, typed) => {
+    const sent = makeSentence(kana, text);
+    expect(typeString(createEngineState(sent, false), typed).allAccepted).toBe(true);
+  });
+
+  it('keeps なん where なに would be wrong', () => {
+    const sent = makeSentence('なんなの', '何なの');
+    expect(typeString(createEngineState(sent, false), 'naninano').allAccepted).toBe(false);
+  });
+});

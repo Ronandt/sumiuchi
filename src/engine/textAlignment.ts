@@ -1,6 +1,7 @@
 import type { TextSegment } from '../types';
 import { JAPANESE_PUNCTUATION_TEST_REGEX, getDigramKanaRomaji } from './romajiTable';
 import { normalizeKana } from './typingEngine';
+import { KANJI_FINAL_KANA, KANJI_INITIAL_KANA } from './kanjiEdges';
 
 export type { TextSegment };
 
@@ -163,6 +164,18 @@ const COMMON_SINGLE_KANJI_READINGS: Record<string, readonly string[]> = {
   後: ['あと', 'うしろ'], 横: ['よこ'], 奥: ['おく'], 先: ['さき'], 間: ['あいだ', 'ま'], 側: ['そば', 'がわ'],
 };
 
+const parseEdges = (packed: string) =>
+  new Map(packed.split(' ').map((e) => { const [k, ...rest] = Array.from(e); return [k, rest.join('')]; }));
+const INITIAL_KANA = parseEdges(KANJI_INITIAL_KANA);
+const FINAL_KANA = parseEdges(KANJI_FINAL_KANA);
+
+//length alone can't place a particle that repeats the next reading's kana (自分の能力: じぶんの|うりょく),
+//so a reading that starts/ends on a kana its kanji is never seen with costs extra
+function edgeKana(text: string): { starts?: string; ends?: string } {
+  const chars = Array.from(text);
+  return { starts: INITIAL_KANA.get(chars[0]), ends: FINAL_KANA.get(chars[chars.length - 1]) };
+}
+
 function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, number]> | null {
   const M = tokens.length;
   const N = fullKana.length;
@@ -185,6 +198,7 @@ function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, numbe
 
   for (let i = 0; i < M; i++) {
     const tok = tokens[i];
+    const edges = tok.kind === 'kanji' ? edgeKana(tok.text) : {};
     const row = dp[i];
     const nextRow = dp[i + 1];
     const nextParent = parent[i + 1];
@@ -266,7 +280,12 @@ function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, numbe
         //to prevent kanji spanning across a space anchor
         if (fullKana[j + len - 1] === ' ') break;
         const readingBonus = knownReadings?.includes(fullKana.slice(j, j + len)) ? -0.6 : 0;
-        const cost = baseCost + variableLengthCost(tok.text.length, len) + readingBonus;
+        const first = fullKana[j];
+        const last = fullKana[j + len - 1];
+        const edgeCost =
+          (edges.starts && !edges.starts.includes(first) ? 1.5 : 0) +
+          (edges.ends && !edges.ends.includes(last) ? 1.5 : 0);
+        const cost = baseCost + variableLengthCost(tok.text.length, len) + readingBonus + edgeCost;
         if (cost < nextRow[j + len]) {
           nextRow[j + len] = cost;
           nextParent[j + len] = j;

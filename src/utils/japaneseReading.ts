@@ -98,6 +98,14 @@ function overrideAt(tokens: KuromojiToken[], start: number): { end: number; kana
   return best;
 }
 
+//何 before a t/d/n sound is なん (何でもない, 何の話, 何という, 何なの); kuromoji only knows that when it
+//keeps them as one word (何とも), so a lone 何 comes out なに. 何と何 (this and that) keeps なに
+function readsNan(tokens: KuromojiToken[], i: number): boolean {
+  const next = tokens[i + 1]?.surface_form ?? '';
+  if (!/^[だでてとのなん]/.test(next)) return false;
+  return !(next === 'と' && tokens[i + 2]?.surface_form.startsWith('何'));
+}
+
 //kuromoji reading for a run of text, or null if any token has no usable reading
 export function readTokens(
   text: string,
@@ -123,6 +131,10 @@ export function readTokens(
     if (surf === '不足' && i > 0 && tokens[i - 1].pos === '名詞') {
       //X不足 (カルシウム不足, 栄養不足) voices to ぶそく; standalone 〜が不足 stays ふそく
       parts.push('ぶそく');
+    } else if (surf === '何' && reading === 'ナニ' && readsNan(tokens, i)) {
+      parts.push('なん');
+    } else if (surf === '何と' && tokens[i + 1]?.surface_form.startsWith('何')) {
+      parts.push('なにと');
     } else if (KANA_ONLY_RE.test(surf)) {
       parts.push(surf);
     } else if (KATAKANA_ONLY_RE.test(surf)) {

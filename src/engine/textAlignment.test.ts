@@ -479,3 +479,22 @@ describe('alignToActiveKana (words mode gaps)', () => {
     }
   });
 });
+
+describe('particles that repeat a neighbouring reading', () => {
+  const kanjiReadings = (text: string, kana: string) =>
+    alignTextToKana(text, kana, true)
+      .filter((s) => s.kind === 'kanji')
+      .map((s) => kana.slice(s.kanaStart, s.kanaEnd));
+
+  it.each([
+    ['自分の能力', 'じぶんののうりょく', ['じぶん', 'のうりょく']],
+    ['仕事と介護', 'しごととかいご', ['しごと', 'かいご']],
+    ['男と知った', 'おとことしった', ['おとこ', 'し']],
+    ['所作事と呼ばれる', 'しょさごととよばれる', ['しょさごと', 'よ']],
+    ['統計学が駆使される', 'とうけいがくがくしされる', ['とうけいがく', 'くし']],
+    ['母は死んだ', 'はははしんだ', ['はは', 'し']],
+    ['狼狽て又吸付いて', 'あわててまたすいついて', ['あわて', 'またすいつ']],
+  ])('%s', (text, kana, expected) => {
+    expect(kanjiReadings(text, kana)).toEqual(expected);
+  });
+});
