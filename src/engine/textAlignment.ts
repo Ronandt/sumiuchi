@@ -147,6 +147,22 @@ function normalizeForAlignment(rawKana: string): string {
 //no reading starts with these, so a kanji/alnum span must not begin on one (ＨＰ|高速, 縹|ょう)
 const NON_INITIAL_KANA = new Set([...'ーゃゅょぁぃぅぇぉゎっん']);
 
+//small dp tie-break bonus for common standalone 1-kanji readings (e.g. 姿が目 -> すがた|が|め, not す|が|たがめ)
+const COMMON_SINGLE_KANJI_READINGS: Record<string, readonly string[]> = {
+  目: ['め'], 手: ['て'], 口: ['くち'], 耳: ['みみ'], 足: ['あし'], 頭: ['あたま'], 顔: ['かお'],
+  声: ['こえ'], 姿: ['すがた'], 心: ['こころ'], 体: ['からだ'], 気: ['き'], 息: ['いき'], 血: ['ち'],
+  歯: ['は'], 髪: ['かみ'], 胸: ['むね'], 肩: ['かた'], 腕: ['うで'], 指: ['ゆび'], 首: ['くび'],
+  背: ['せ'], 腰: ['こし'], 腹: ['はら'], 肌: ['はだ'], 骨: ['ほね'], 瞳: ['ひとみ'], 涙: ['なみだ'],
+  人: ['ひと'], 子: ['こ'], 名: ['な'], 私: ['わたし'], 僕: ['ぼく'], 俺: ['おれ'], 君: ['きみ'],
+  彼: ['かれ'], 誰: ['だれ'], 何: ['なに', 'なん'], 今: ['いま'], 時: ['とき'], 日: ['ひ'],
+  事: ['こと'], 物: ['もの'], 力: ['ちから'], 夢: ['ゆめ'], 音: ['おと'], 色: ['いろ'], 形: ['かたち'],
+  光: ['ひかり'], 影: ['かげ'], 風: ['かぜ'], 雨: ['あめ'], 雪: ['ゆき'], 空: ['そら'], 海: ['うみ'],
+  山: ['やま'], 川: ['かわ'], 木: ['き'], 葉: ['は'], 花: ['はな'], 水: ['みず'], 火: ['ひ'],
+  道: ['みち'], 家: ['いえ'], 窓: ['まど'], 扉: ['とびら'], 壁: ['かべ'], 床: ['ゆか'], 机: ['つくえ'],
+  本: ['ほん'], 紙: ['かみ'], 中: ['なか'], 外: ['そと'], 上: ['うえ'], 下: ['した'], 前: ['まえ'],
+  後: ['あと', 'うしろ'], 横: ['よこ'], 奥: ['おく'], 先: ['さき'], 間: ['あいだ', 'ま'], 側: ['そば', 'がわ'],
+};
+
 function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, number]> | null {
   const M = tokens.length;
   const N = fullKana.length;
@@ -245,10 +261,12 @@ function alignWithDP(tokens: RawToken[], fullKana: string): Array<[number, numbe
 
       if (NON_INITIAL_KANA.has(fullKana[j])) continue;
       const maxLen = Math.min(N - j, Math.max(tok.text.length * 6, 12));
+      const knownReadings = tok.text.length === 1 ? COMMON_SINGLE_KANJI_READINGS[tok.text] : undefined;
       for (let len = 1; len <= maxLen; len++) {
         //to prevent kanji spanning across a space anchor
         if (fullKana[j + len - 1] === ' ') break;
-        const cost = baseCost + variableLengthCost(tok.text.length, len);
+        const readingBonus = knownReadings?.includes(fullKana.slice(j, j + len)) ? -0.6 : 0;
+        const cost = baseCost + variableLengthCost(tok.text.length, len) + readingBonus;
         if (cost < nextRow[j + len]) {
           nextRow[j + len] = cost;
           nextParent[j + len] = j;

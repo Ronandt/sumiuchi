@@ -100,6 +100,23 @@ describe('alignTextToKana', () => {
       ['陰', 'かげ'],
     ]);
 
+    //dp tie-break when a particle (が) also appears inside the preceding kanji reading (すがた)
+    const text3 = '教師の姿が目に入った。';
+    const kana3 = 'きょうしのすがたがめにはいった。';
+    const segs3 = alignTextToKana(text3, kana3, true);
+    expect(segs3.map((s) => [s.text, kana3.slice(s.kanaStart, s.kanaEnd)])).toEqual([
+      ['教師', 'きょうし'],
+      ['の', 'の'],
+      ['姿', 'すがた'],
+      ['が', 'が'],
+      ['目', 'め'],
+      ['に', 'に'],
+      ['入', 'はい'],
+      ['っ', 'っ'],
+      ['た', 'た'],
+      ['。', '。'],
+    ]);
+
     const text2 = '一ヶ月の計画';
     const kana2 = 'いっかげつのけいかく';
     const segs2 = alignTextToKana(text2, kana2, false);
