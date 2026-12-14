@@ -20,6 +20,7 @@ import { isFuriganaOn, shouldShowFurigana } from '../engine/furigana';
 import { DIGRAM_KANA_ROMAJI, SINGLE_KANA_ROMAJI } from '../engine/romajiTable';
 import { getUiCopy } from '../utils/i18n';
 import { useCoarsePointer } from '../utils/useCoarsePointer';
+import { LiveKpm, RemainingSeconds } from './HudClock';
 import { WORD_LEVEL_LV_RANGE } from '../data/words';
 import { formatLevelRange } from '../data/sentences';
 
@@ -35,11 +36,12 @@ interface TypingStageProps {
   settings: UserSettings;
   hasStarted: boolean;
   showOnboardingHint: boolean;
-  remainingSeconds: number;
+  clockRunning: boolean;
+  getElapsedMs: () => number;
   sentencesCompleted: number;
   allLineCount?: number;
   wordsCompleted?: number;
-  liveKpm: number;
+  correctKeystrokes: number;
   imeWarning: boolean;
   isModalOpen: boolean;
   peekTrigger: number;
@@ -73,11 +75,12 @@ export function TypingStage({
   settings,
   hasStarted,
   showOnboardingHint,
-  remainingSeconds,
+  clockRunning,
+  getElapsedMs,
   sentencesCompleted,
   allLineCount,
   wordsCompleted = 0,
-  liveKpm,
+  correctKeystrokes,
   imeWarning,
   isModalOpen,
   peekTrigger,
@@ -98,7 +101,13 @@ export function TypingStage({
   onFinishEarly,
 }: TypingStageProps) {
   const t = getUiCopy(settings.language);
-  const [errorFlash, setErrorFlash] = useState(false);
+  //the flash is derived from errorKey so a mistype doesn't need a second render to show it
+  const errorKey =
+    engineState.lastErrorAt !== null
+      ? `${engineState.sentence.id}:${engineState.mistypes}:${engineState.lastErrorAt}`
+      : null;
+  const [flashClearedKey, setFlashClearedKey] = useState<string | null>(null);
+  const errorFlash = errorKey !== null && errorKey !== flashClearedKey;
   const isImeMode = settings.inputMode === 'ime';
   const isKanaMode = settings.inputMode === 'kana';
   const imeInputRef = useRef<HTMLInputElement | null>(null);
@@ -106,12 +115,18 @@ export function TypingStage({
   const flowTextRef = useRef<HTMLParagraphElement | null>(null);
   const imeComposingRef = useRef(false);
   const [imeComposingText, setImeComposingText] = useState('');
+  const imeComposingTextRef = useRef('');
+  imeComposingTextRef.current = imeComposingText;
+  //the reset effects run on the first key and every new line; skip the no-op update so it isn't an extra render
+  const clearImeComposingText = () => {
+    if (imeComposingTextRef.current !== '') setImeComposingText('');
+  };
 
   //keep hidden IME input focused while typing (for focus mode)
   useEffect(() => {
     if (!isImeMode) {
       imeComposingRef.current = false;
-      setImeComposingText('');
+      clearImeComposingText();
       return;
     }
     if (isModalOpen) {
@@ -126,7 +141,7 @@ export function TypingStage({
 
   useEffect(() => {
     imeComposingRef.current = false;
-    setImeComposingText('');
+    clearImeComposingText();
     if (imeInputRef.current) {
       imeInputRef.current.value = '';
     }
@@ -255,11 +270,10 @@ export function TypingStage({
   }, [engineState.sentence.id, hasStarted, settings.inputMode]);
 
   useEffect(() => {
-    if (!engineState.lastErrorAt) return;
-    setErrorFlash(true);
-    const timer = window.setTimeout(() => setErrorFlash(false), 240);
+    if (errorKey === null) return;
+    const timer = window.setTimeout(() => setFlashClearedKey(errorKey), 240);
     return () => window.clearTimeout(timer);
-  }, [engineState.lastErrorAt]);
+  }, [errorKey]);
 
   const kanaChars = Array.from(engineState.normalizedKana);
   const progressPct =
@@ -304,7 +318,20 @@ export function TypingStage({
     : '';
 
   const [peekedSegKey, setPeekedSegKey] = useState<string | null>(null);
-  const [consecutiveMistypesOnSeg, setConsecutiveMistypesOnSeg] = useState(0);
+
+  //mistypes since the last correct key. adjusted during render rather than in effects: effects that set
+  //state on every keystroke doubled the renders and, under a burst of keys, tripped react's update-depth limit
+  const progressKey = `${activeSegKey}|${engineState.kanaIndex}|${engineState.correctKeystrokes}`;
+  const [mistypeRun, setMistypeRun] = useState({ progressKey, errorKey, count: 0 });
+  let consecutiveMistypesOnSeg = mistypeRun.count;
+  if (mistypeRun.progressKey !== progressKey || mistypeRun.errorKey !== errorKey) {
+    const base = mistypeRun.progressKey === progressKey ? mistypeRun.count : 0;
+    const newError = errorKey !== null && errorKey !== mistypeRun.errorKey;
+    consecutiveMistypesOnSeg = newError ? base + 1 : base;
+    if (consecutiveMistypesOnSeg !== mistypeRun.count || mistypeRun.errorKey !== errorKey) {
+      setMistypeRun({ progressKey, errorKey, count: consecutiveMistypesOnSeg });
+    }
+  }
 
   useEffect(() => {
     setPeekedSegKey(null);
@@ -320,14 +347,6 @@ export function TypingStage({
     }
   }, [peekTrigger]);
 
-  useEffect(() => {
-    setConsecutiveMistypesOnSeg(0);
-  }, [activeSegKey, engineState.kanaIndex, engineState.correctKeystrokes]);
-
-  useEffect(() => {
-    if (!engineState.lastErrorAt) return;
-    setConsecutiveMistypesOnSeg((n) => n + 1);
-  }, [engineState.lastErrorAt]);
 
   const isPeekingReading =
     (!settings.showKana || !settings.showRomaji) &&
@@ -682,7 +701,7 @@ export function TypingStage({
     if (mode.type === 'time') {
       return (
         <div className="hud-timer" aria-live="off">
-          {remainingSeconds}
+          <RemainingSeconds running={clockRunning} getElapsedMs={getElapsedMs} totalSeconds={mode.seconds} />
           <span className="hud-timer-unit">s</span>
         </div>
       );
@@ -827,7 +846,9 @@ export function TypingStage({
           {/*hidden (not removed) until the first key so the hud row keeps its height*/}
           <div className={`hud-stat ${hasStarted ? '' : 'is-idle'}`} aria-hidden={!hasStarted}>
             <span className="hud-stat-label">KPM</span>
-            <span className="hud-stat-val">{hasStarted ? liveKpm : 0}</span>
+            <span className="hud-stat-val">
+              <LiveKpm running={clockRunning} getElapsedMs={getElapsedMs} correctKeystrokes={correctKeystrokes} />
+            </span>
           </div>
         </div>
       </div>

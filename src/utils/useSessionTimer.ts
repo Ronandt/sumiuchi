@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import type { SessionMode } from '../types';
 
 const KPM_SAMPLE_WARMUP_SEC = 3;
@@ -14,7 +14,8 @@ interface UseSessionTimerOptions {
   onTimeUp: (seconds: number) => void;
 }
 
-//ticks elapsed session time, samples KPM after warmup, and finishes timed runs when time expires
+//samples KPM after warmup and finishes timed runs when time expires. holds no state: the hud clock
+//ticks in its own leaf components, so this doesn't re-render the whole app several times a second
 export function useSessionTimer({
   active,
   mode,
@@ -25,8 +26,6 @@ export function useSessionTimer({
   lastSampledSecRef,
   onTimeUp,
 }: UseSessionTimerOptions) {
-  const [elapsedMs, setElapsedMs] = useState(0);
-
   useEffect(() => {
     if (!active) return;
 
@@ -34,7 +33,6 @@ export function useSessionTimer({
       if (!startedAtRef.current || finishedRef.current) return;
       const now = Date.now();
       const elapsed = now - startedAtRef.current;
-      setElapsedMs(elapsed);
 
       const elapsedSec = Math.floor(elapsed / 1000);
       //skip the first few seconds or 3 keystrokes over 1s looks like 900 kpm on the chart
@@ -60,6 +58,4 @@ export function useSessionTimer({
     lastSampledSecRef,
     onTimeUp,
   ]);
-
-  return { elapsedMs, setElapsedMs };
 }

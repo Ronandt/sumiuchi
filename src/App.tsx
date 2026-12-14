@@ -30,6 +30,7 @@ import { getSavedCustomSourceHint, type SavedBook } from './utils/bookLibrary';
 import { computeLevel } from './utils/profileStats';
 import { useProfileSync } from './utils/useProfileSync';
 import { useFocusMode } from './utils/useFocusMode';
+import { useStableHandler } from './utils/useStableHandler';
 import { playSessionComplete, setSoundVolume } from './utils/sound';
 import {
   WORDS_PER_LINE,
@@ -405,11 +406,20 @@ export default function App() {
     blurActiveElement();
   };
 
-  const { engineState, queue, queueIndex, counters, hasStarted, runResult, elapsedMs } = run;
-  const elapsedSec = Math.max(elapsedMs / 1000, 0.5);
-  const liveKpm = hasStarted ? Math.round((counters.correctKeystrokes / elapsedSec) * 60) : 0;
-  const remainingSeconds =
-    mode.type === 'time' ? Math.max(0, Math.ceil((mode.seconds * 1000 - elapsedMs) / 1000)) : 0;
+  //stable identities so the memo'd header and footer skip the per-keystroke renders
+  const onSelectCategory = useStableHandler(handleSelectCategory);
+  const onSelectCustomOrder = useStableHandler(handleSelectCustomOrder);
+  const onSelectMode = useStableHandler(handleSelectMode);
+  const onUpdateSettings = useStableHandler(handleUpdateSettings);
+  const onOpenCustomModal = useStableHandler(openOverlay(setShowCustomModal));
+  const onOpenHistory = useStableHandler(openOverlay(setShowHistoryModal));
+  const onOpenInfo = useStableHandler(openOverlay(setShowInfoModal));
+  const onOpenChangelog = useStableHandler(openOverlay(setShowChangelogModal));
+  const onHeaderRestart = useStableHandler(() => {
+    if (!isHydratingBook) resetSession();
+  });
+
+  const { engineState, queue, queueIndex, counters, hasStarted, runResult } = run;
 
   const nextSentence = queue[queueIndex + 1] ?? null;
   const isFlowMode = category === 'words';
@@ -447,16 +457,14 @@ export default function App() {
         savedBook={custom.activeBookInfo}
         lastSentenceCategory={lastSentenceCategory}
         onSetDisplayOpen={setShowDisplayPopover}
-        onSelectCategory={handleSelectCategory}
-        onSelectCustomOrder={handleSelectCustomOrder}
-        onOpenCustomModal={openOverlay(setShowCustomModal)}
-        onSelectMode={handleSelectMode}
-        onUpdateSettings={handleUpdateSettings}
-        onOpenHistory={openOverlay(setShowHistoryModal)}
-        onOpenInfo={openOverlay(setShowInfoModal)}
-        onRestart={() => {
-          if (!isHydratingBook) resetSession();
-        }}
+        onSelectCategory={onSelectCategory}
+        onSelectCustomOrder={onSelectCustomOrder}
+        onOpenCustomModal={onOpenCustomModal}
+        onSelectMode={onSelectMode}
+        onUpdateSettings={onUpdateSettings}
+        onOpenHistory={onOpenHistory}
+        onOpenInfo={onOpenInfo}
+        onRestart={onHeaderRestart}
       />
 
       <main className="app-main">
@@ -492,11 +500,12 @@ export default function App() {
             settings={settings}
             hasStarted={hasStarted}
             showOnboardingHint={showOnboardingHint}
-            remainingSeconds={remainingSeconds}
+            clockRunning={hasStarted && !runResult}
+            getElapsedMs={run.getElapsedMs}
             sentencesCompleted={counters.sentencesCompleted}
             allLineCount={custom.sentences.length}
             wordsCompleted={wordsCompleted}
-            liveKpm={liveKpm}
+            correctKeystrokes={counters.correctKeystrokes}
             imeWarning={imeWarning}
             isModalOpen={overlayOpen}
             peekTrigger={run.peekTrigger}
@@ -519,7 +528,7 @@ export default function App() {
         )}
       </main>
 
-      <AppFooter settings={settings} onOpenChangelog={openOverlay(setShowChangelogModal)} />
+      <AppFooter settings={settings} onOpenChangelog={onOpenChangelog} />
 
       {customModal.mounted && (
         <CustomTextModal

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { UserSettings } from '../types';
 import { getUiCopy } from '../utils/i18n';
 
@@ -6,7 +7,7 @@ interface AppFooterProps {
   onOpenChangelog: () => void;
 }
 
-export function AppFooter({ settings, onOpenChangelog }: Readonly<AppFooterProps>) {
+export const AppFooter = memo(function AppFooter({ settings, onOpenChangelog }: Readonly<AppFooterProps>) {
   const t = getUiCopy(settings.language);
   return (
     <footer className="app-footer">
@@ -39,4 +40,4 @@ export function AppFooter({ settings, onOpenChangelog }: Readonly<AppFooterProps
       </span>
     </footer>
   );
-}
+});

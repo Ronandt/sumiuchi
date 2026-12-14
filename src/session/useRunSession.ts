@@ -126,7 +126,8 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
   }, []);
 
   const getCorrectKeystrokes = useCallback(() => countersRef.current.correctKeystrokes, []);
-  const { elapsedMs, setElapsedMs } = useSessionTimer({
+  const getElapsedMs = useCallback(() => (startedAtRef.current ? Date.now() - startedAtRef.current : 0), []);
+  useSessionTimer({
     active: hasStarted && !runResult,
     mode: options.mode,
     startedAtRef,
@@ -166,13 +167,12 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
       setEngine(engine);
       setCounters(emptyCounters());
       setHasStarted(false);
-      setElapsedMs(0);
       setRunResult(null);
       setLastSentenceSource(null);
       setPeekTrigger(0);
       opts.current.onRunReset();
     },
-    [setElapsedMs]
+    []
   );
 
   const retry = useCallback(() => {
@@ -388,8 +388,8 @@ export function useRunSession(options: RunSessionOptions, initialQueue: () => Se
     lastSentenceSource,
     isRetryQueue,
     peekTrigger,
-    elapsedMs,
     //synchronous reads for event handlers
+    getElapsedMs,
     isFinished: () => finishedRef.current,
     isRetry: () => isRetryRef.current,
     isIdle: () => !startedAtRef.current && !finishedRef.current && !isRetryRef.current,

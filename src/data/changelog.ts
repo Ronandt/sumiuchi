@@ -14,11 +14,13 @@ export const CHANGELOG: ChangelogEntry[] = [
         'Redesigned the EPUB dialog: saved and newly uploaded books share one unified layout, drop an .epub anywhere to add it, and books auto-save to your shelf as soon as they finish loading.',
         'Dialogs now open instantaneously on the first click.',
         'Fixed additional corpus readings (口腔, 響板・響棒, 死人田, etc.) and dropped 1 corrupted source line.',
+        'Fixed a crash when typing very fast in Focus Mode, and made typing lighter: one render per keystroke and the run clock no longer redraws the whole page.',
       ],
       ja: [
         'EPUBダイアログを刷新：保存済み・新規読み込みを同じレイアウトに統一し、どこにドロップしても追加でき、読み込み完了と同時に本棚へ自動保存されるように。',
         'ダイアログが初回クリックから即座に開くように改善。',
         'コーパスの読みを追加点検し、誤読（口腔・響板・死人田など）の修正と破損テキスト1件の除外を実施。',
+        'フォーカスモードで高速入力すると動かなくなる不具合を修正し、キー入力ごとの描画と計測タイマーによる再描画を軽量化。',
       ],
     },
   },

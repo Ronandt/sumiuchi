@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { CategoryId, SessionMode, UserSettings } from '../types';
 import { getUiCopy } from '../utils/i18n';
 import { playKeyClick, setSoundVolume } from '../utils/sound';
@@ -67,7 +67,8 @@ const WORD_LEVEL_OPTIONS: Array<UserSettings['wordLevel']> = [
   'hard',
 ];
 
-export function Header({
+//memo'd: App re-renders on every keystroke, the header doesn't need to
+export const Header = memo(function Header({
   category,
   mode,
   settings,
@@ -775,4 +776,4 @@ export function Header({
       )}
     </header>
   );
-}
+});

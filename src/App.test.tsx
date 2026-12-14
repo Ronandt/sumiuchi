@@ -1,8 +1,30 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
+
+//transparent wrappers that count renders; TypingStage renders whenever App does
+const renders = vi.hoisted(() => ({ header: 0, stage: 0 }));
+vi.mock('./components/Header', async (orig) => {
+  const m = await orig<typeof import('./components/Header')>();
+  const { createElement, memo } = await import('react');
+  const Counted = memo((props: Parameters<typeof m.Header>[0]) => {
+    renders.header++;
+    return createElement(m.Header, props);
+  });
+  return { ...m, Header: Counted };
+});
+vi.mock('./components/TypingStage', async (orig) => {
+  const m = await orig<typeof import('./components/TypingStage')>();
+  const { createElement } = await import('react');
+  const Counted = (props: Parameters<typeof m.TypingStage>[0]) => {
+    renders.stage++;
+    return createElement(m.TypingStage, props);
+  };
+  return { ...m, TypingStage: Counted };
+});
 import { clearHistory, flushHistory } from './utils/storage';
 
 //jsdom gaps the app touches
@@ -300,6 +322,117 @@ describe('App flows', () => {
     await waitFor(() => expect(currentLine()).toBe('たちつ'));
 
     expect(localStorage.getItem('sumiuchi_book_position_v1')).toBe('3');
+  });
+});
+
+describe('keystroke renders', () => {
+  //same-value setState in per-keystroke effects used to add a second commit per key; under a burst of
+  //real input those piled up until react threw "maximum update depth exceeded"
+  it('commits once per keystroke, for correct keys, mistypes and entering focus mode', async () => {
+    seed({ text: 'ねこがすき' });
+    let commits = 0;
+    render(
+      <Profiler id="app" onRender={() => commits++}>
+        <App />
+      </Profiler>
+    );
+    await waitFor(() => expect(currentLine()).toBe('ねこがすき'));
+
+    //sync act: counts only what the keystroke renders, not timers or storage loads landing meanwhile
+    const press = (key: string) => {
+      commits = 0;
+      act(() => {
+        fireEvent.keyDown(document.body, { key });
+      });
+      return commits;
+    };
+
+    //the run timer (an interval) ticks on its own; keep it out of the count
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      //the first key also starts the run, a one-off
+      press('n');
+      expect(document.querySelector('.app-shell')?.classList.contains('focus-active')).toBe(true);
+      expect(press('e')).toBe(1);
+      expect(press('q')).toBe(1);
+      expect(press('q')).toBe(1);
+      expect(press('k')).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('typing does not re-render the header', async () => {
+    seed({ text: 'ねこがすき' });
+    render(<App />);
+    await waitFor(() => expect(currentLine()).toBe('ねこがすき'));
+    //per key, sync act: storage loads finishing between keys may legitimately re-render the header
+    const press = (key: string) => {
+      renders.header = 0;
+      renders.stage = 0;
+      act(() => {
+        fireEvent.keyDown(document.body, { key });
+      });
+      return [renders.stage, renders.header];
+    };
+
+    press('n');
+    for (const key of ['e', 'q', 'k', 'o']) expect(press(key)).toEqual([1, 0]);
+  });
+
+  it('the run clock ticks without re-rendering the app', async () => {
+    seed({ text: 'ねこがすき' });
+    render(<App />);
+    await waitFor(() => expect(currentLine()).toBe('ねこがすき'));
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      const press = (key: string) => act(async () => { fireEvent.keyDown(document.body, { key }); });
+      await press('n');
+      await press('e');
+      const kpm = () => document.querySelector('.hud-stat-val')?.textContent;
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      const before = kpm();
+      renders.stage = 0;
+      await act(async () => { vi.advanceTimersByTime(2000); });
+      expect(renders.stage).toBe(0);
+      expect(Number(kpm())).toBeLessThan(Number(before));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('nudges the Space hint after two mistypes and drops it on the next correct key', async () => {
+    seed({ text: 'ねこがすき' });
+    render(<App />);
+    await waitFor(() => expect(currentLine()).toBe('ねこがすき'));
+    const hint = () => document.querySelector('[aria-label="Press Space for hint"]');
+    const press = (key: string) => act(async () => { fireEvent.keyDown(document.body, { key }); });
+
+    await press('n');
+    await press('e');
+    await press('q');
+    expect(hint()).toBeNull();
+    expect(document.querySelector('.stage-card')?.classList.contains('error-flash')).toBe(true);
+    await press('q');
+    expect(hint()).not.toBeNull();
+    await press('k');
+    expect(hint()).toBeNull();
+  });
+
+  it('clears the mistype flash after a moment', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      seed({ text: 'ねこがすき' });
+      render(<App />);
+      await waitFor(() => expect(currentLine()).toBe('ねこがすき'));
+      await act(async () => { fireEvent.keyDown(document.body, { key: 'q' }); });
+      const card = () => document.querySelector('.stage-card');
+      expect(card()?.classList.contains('error-flash')).toBe(true);
+      await act(async () => { vi.advanceTimersByTime(300); });
+      expect(card()?.classList.contains('error-flash')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
